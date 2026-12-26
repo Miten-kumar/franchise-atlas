@@ -8,6 +8,7 @@ import { operatorFor } from "./operators";
 import { match, nameKey } from "./identity";
 import { hostKey, publicUrl, sourceExcluded } from "./http";
 import { programmeKey } from "./programmes";
+import { pastTasks } from "./history-cache";
 import type { Category, Identity, Lead, Result, Task } from "./types";
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export function taskKey(t: Task) {
@@ -113,6 +114,22 @@ export async function identitiesOverApi(editor: SupabaseClient, db: pg.Client): 
     if (name != null) names.set(brand_slug, (names.get(brand_slug) ?? new Set()).add(name));
   return brands.map((b) => ({ ...b, aliases: [...(names.get(b.slug) ?? [])].sort() }));
 }
+/** The known brands by whichever way can carry them. The list outgrew the database's own
+ * port on a slow route, where it met the query limit and ended every cycle. The API is
+ * used only when it serves the same project as the database, so a local database is never
+ * compared with the hosted catalogue. Pass `uncommitted` inside a transaction that has
+ * itself written brands: the API cannot see those rows. */
+export function knownIdentities(db: pg.Client, uncommitted = false): Promise<Identity[]> {
+  return !uncommitted && sameProject() ? identitiesOverApi(editorApi(), db) : identities(db);
+}
+export function sameProject(env: Record<string, string | undefined> = process.env) {
+  const { NEXT_PUBLIC_SUPABASE_URL: api, SUPABASE_SERVICE_ROLE_KEY: key, COLLECTOR_DATABASE_URL: database } = env;
+  if (!api || !key || !database || !URL.canParse(api) || !URL.canParse(database)) return false;
+  const project = /^([a-z0-9]+)\.supabase\.co$/.exec(new URL(api).hostname)?.[1];
+  const { hostname, username } = new URL(database);
+  return Boolean(project) && (hostname === `db.${project}.supabase.co` ||
+    (hostname.endsWith(".pooler.supabase.com") && decodeURIComponent(username).endsWith("." + project)));
+}
 export async function dbSeeds(
   db: pg.Client,
   mode: string,
@@ -127,25 +144,40 @@ export async function dbSeeds(
   // makes progress instead of re-queueing the catalogue from the top each cycle.
   const incompleteOnly = sources.includes("incomplete") && !sources.includes("catalog");
   if (sources.includes("catalog") || draftsOnly || incompleteOnly) {
-    const rows = (
-      await db.query(
-        `select b.slug,b.profile,array(select i.source_url from public.brand_research_intake i
-           where i.brand_slug=b.slug and $2 order by i.received_at desc,i.source_url) intake_urls
-         from public.brands b
-         where ($1::text is null or b.profile->>'category'=$1)
-           and (not $2 or b.status='draft')
-           and (not $3 or exists (select 1 from private.collection_catalogue_answers a
-             where a.slug=b.slug and not a.site_settled))
-         order by b.slug`,
-        [category ?? null, draftsOnly, incompleteOnly],
-      )
-    ).rows;
+    const { rows: chosen } = await db.query<{ slug: string }>(
+      `select b.slug from public.brands b
+       where ($1::text is null or b.profile->>'category'=$1)
+         and (not $2 or b.status='draft')
+         and (not $3 or exists (select 1 from private.collection_catalogue_answers a
+           where a.slug=b.slug and not a.site_settled))
+       order by b.slug`,
+      [category ?? null, draftsOnly, incompleteOnly],
+    );
+    // Only the fields read below, twenty-five brands at a time: whole profiles for a list
+    // this long are megabytes, and a poor route to the database stalls on a large answer.
+    const rows: {
+      slug: string;
+      profile: { name: string; website: string; category: Category; sources: { url: string }[] };
+      intake_urls: string[];
+    }[] = [];
+    for (let i = 0; i < chosen.length; i += 25)
+      rows.push(...(await db.query(
+        `select b.slug,jsonb_build_object('name',b.profile->'name','website',b.profile->'website',
+           'category',b.profile->'category','sources',coalesce((
+             select jsonb_agg(jsonb_build_object('url',s.source->'url') order by s.position)
+             from jsonb_array_elements(b.profile->'sources') with ordinality s(source,position)
+             where s.source->>'url' ~* 'franchis|partner'),'[]')) profile,
+           array(select i.source_url from public.brand_research_intake i
+             where i.brand_slug=b.slug and $2 order by i.received_at desc,i.source_url) intake_urls
+         from public.brands b where b.slug=any($1) order by b.slug`,
+        [chosen.slice(i, i + 25).map(({ slug }) => slug), draftsOnly],
+      )).rows);
     for (const b of rows) {
       const p = b.profile,
         domain = new URL(p.website).hostname.replace(/^www\./, "");
       let intakeUrl: string | undefined;
       const site = getDomain(domain, { allowPrivateDomains: true });
-      for (const link of b.intake_urls as string[]) {
+      for (const link of b.intake_urls) {
         try {
           const url = new URL(link);
           if (
@@ -160,7 +192,7 @@ export async function dbSeeds(
         }
       }
       const src = p.sources.find(
-        (s: { url: string }) =>
+        (s) =>
           new URL(s.url).hostname.replace(/^www\./, "") === domain &&
           /franchis|partner/i.test(s.url),
       );
@@ -341,10 +373,13 @@ export async function attachProgrammeIdentities(db: pg.Client, tasks: Task[]) {
 // the way the standard prescribes.
 const refusedCollection =
   /^(?:Source terms exclude automated collection|Site terms restrict collection|Disallowed by robots\.txt|Page restricts automated indexing)/;
+/** Kept per database, beside the collector's other working files. */
+const historyFile = () => {
+  const url = new URL(process.env.COLLECTOR_DATABASE_URL || "postgresql://127.0.0.1:55422/postgres");
+  return `backups/collector/history-${hash(url.hostname + url.port + url.username + url.pathname).slice(0, 12)}.json`;
+};
 export async function programmeHistory(db: pg.Client, recheck = false) {
-  const { rows } = await db.query<{ key: string; kind: string; url: string; error: string | null; status: string }>(`select distinct key,
-    payload->>'kind' kind,coalesce(payload->>'url',payload->'lead'->>'url') url,error,status
-    from private.collection_tasks`);
+  const rows = await pastTasks(db, refusedCollection, historyFile());
   const scheduled = new Set<string>();
   const attempted = new Set<string>();
   const restrictedHosts = new Set<string>();
@@ -355,21 +390,16 @@ export async function programmeHistory(db: pg.Client, recheck = false) {
   // it for good and the brand behind it would never be read. A task that completed is
   // not re-opened: it has already given what it had.
   const retryable = new Set<string>();
-  for (const { key: task, kind, url, error, status } of rows) {
+  for (const [task, url, refused, unfinished] of rows) {
     scheduled.add(task);
-    if (
-      recheck &&
-      (status === "blocked" || status === "failed") &&
-      !(error && refusedCollection.test(error))
-    )
-      retryable.add(task);
-    if (kind !== "official") continue;
+    if (recheck && unfinished && !refused) retryable.add(task);
+    if (!url) continue;
     const key = programmeKey(url);
     if (!key) continue;
     // A recheck pass revisits programmes that were tried under the earlier rules.
     // A host that refused collection is still never revisited.
-    if (!recheck || (error && refusedCollection.test(error))) attempted.add(key);
-    if (error && refusedCollection.test(error)) restrictedHosts.add(hostKey(url));
+    if (!recheck || refused) attempted.add(key);
+    if (refused) restrictedHosts.add(hostKey(url));
   }
   return { attempted, restrictedHosts, scheduled, retryable };
 }

@@ -62,10 +62,14 @@ test("qualified ownership format labels must agree with the stated operator", ()
 });
 
 test("the draft pass uses a first-party intake URL and marks the task as draft scoped", async () => {
+  let asked = 0;
   const db = {
     async query(statement: string, values: unknown[]) {
-      assert.match(statement, /b.status='draft'/);
-      assert.deepEqual(values, ["Education", true, false]);
+      if (asked++) assert.deepEqual(values, [["education-brand"], true]);
+      else {
+        assert.match(statement, /b.status='draft'/);
+        assert.deepEqual(values, ["Education", true, false]);
+      }
       return { rows: [{
         slug: "education-brand",
         profile: { name: "Education Brand", website: "https://brand.co.in/", category: "Education", sources: [] },
@@ -80,11 +84,11 @@ test("the draft pass uses a first-party intake URL and marks the task as draft s
   assert.equal(task.lead?.url, "https://join.brand.co.in/apply");
 });
 test("the depth-first pass seeds only brands whose own site has never been read", async () => {
-  let statement = "";
+  const statements: string[] = [];
   const db = {
     async query(sql: string, values: unknown[]) {
-      statement = sql;
-      assert.deepEqual(values, [null, false, true]);
+      statements.push(sql);
+      assert.deepEqual(values, statements.length === 1 ? [null, false, true] : [["thin-brand"], false]);
       return { rows: [{
         slug: "thin-brand",
         profile: { name: "Thin Brand", website: "https://thin.co.in/", category: "Retail", sources: [] },
@@ -94,8 +98,8 @@ test("the depth-first pass seeds only brands whose own site has never been read"
   } as unknown as Parameters<typeof dbSeeds>[0];
 
   const [task] = await dbSeeds(db, "enrich", ["incomplete", "alternatives"]);
-  assert.match(statement, /collection_catalogue_answers/);
-  assert.match(statement, /not a\.site_settled/);
+  assert.match(statements[0], /collection_catalogue_answers/);
+  assert.match(statements[0], /not a\.site_settled/);
   assert.equal(task.kind, "official");
   assert.equal(task.lead?.slug, "thin-brand");
 });

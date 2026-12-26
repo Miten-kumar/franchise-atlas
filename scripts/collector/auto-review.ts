@@ -16,8 +16,8 @@ import {
   Stop,
 } from "./http";
 import { match, nameKey } from "./identity";
-import { flushPolicies, loadPolicies, startScreening } from "./policy";
-import { connect, identities } from "./store";
+import { flushPolicies, hostsIn, loadPolicies, startScreening } from "./policy";
+import { connect, knownIdentities } from "./store";
 import type pg from "pg";
 
 const log = (event: string, details: object = {}) =>
@@ -329,7 +329,7 @@ async function candidates(db: pg.Client): Promise<Candidate[]> {
 
 async function inspect(
   candidate: Candidate,
-  catalogue: Awaited<ReturnType<typeof identities>>,
+  catalogue: Awaited<ReturnType<typeof knownIdentities>>,
   humanDocumentCheck: boolean,
 ) {
   const parsed = brandSchema.safeParse({
@@ -385,8 +385,8 @@ async function main() {
     }
     refreshPolicies();
     startScreening();
-    await loadPolicies(db);
     const rows = await candidates(db);
+    await loadPolicies(db, hostsIn(rows));
     log("auto_review_started", {
       gate,
       candidates: rows.length,
@@ -395,7 +395,7 @@ async function main() {
       recheck: a["skip-recheck"] ? "skipped" : "required",
       accept_document_check: acceptDocumentCheck,
     });
-    const catalogue = await identities(db);
+    const catalogue = await knownIdentities(db);
     const humanChecks = await humanChecked(db, rows.map(({ slug }) => slug));
     const run = a.checkpoint && rows.length
       ? (await db.query<{ id: string }>(

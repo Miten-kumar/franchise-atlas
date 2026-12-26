@@ -12,7 +12,7 @@ import {
   uncheckedProgrammeSeeds,
   enqueue,
   hash,
-  identities,
+  knownIdentities,
   leadKey,
   record,
   recordDraftChecks,
@@ -39,6 +39,7 @@ import { readFile } from "node:fs/promises";
 import {
   automatedTermsEnabled,
   flushPolicies,
+  hostsIn,
   loadPolicies,
   policySummary,
   startScreening,
@@ -271,13 +272,12 @@ async function execute(db: pg.Client) {
   const lockKey = queueOnly ? 774 : 772;
   await claim(db, lockKey);
   refreshPolicies();
-  // Terms cleared by an earlier screening run are reused; new ones are screened and
-  // filed as the run meets them, so no source waits on a person to read its terms.
+  // Terms cleared by an earlier screening run are reused, read for each wave's own sites
+  // because the whole list is too large for a slow route to the database. New ones are
+  // screened and filed as the run meets them, so no source waits on a person.
   const screening = startScreening();
-  const cleared = await loadPolicies(db);
   log("source_policies", {
     automated_screening: screening,
-    cleared_hosts: cleared,
     enabled_by_configuration: automatedTermsEnabled(),
   });
   let outer = false;
@@ -496,7 +496,7 @@ async function execute(db: pg.Client) {
     }
     log("started", { run: id, mode, sources: filters.sources, dry_run: dry });
     if (!history && needsHistory(filters)) history = await programmeHistory(db, filters.recheck);
-    let rows = await identities(db),
+    let rows = await knownIdentities(db, dry),
       processed = 0;
     const searchLookup =
       searchEnabled &&
@@ -528,6 +528,7 @@ async function execute(db: pg.Client) {
         }
         break;
       }
+      await loadPolicies(db, hostsIn(jobs.map(({ payload }) => payload)));
       const hosts = jobs.map(({ payload: t }) => {
         if (t.kind === "match") return undefined;
         const url = t.url ?? t.lead?.url ?? (
@@ -662,7 +663,7 @@ async function execute(db: pg.Client) {
               // Keep the identity snapshot current while the publisher stages and publishes approved profiles.
               await db.query("select pg_advisory_xact_lock(731905,773)");
               await db.query("select private.collector_lock_identities()");
-              rows = await identities(db);
+              rows = await knownIdentities(db, dry);
             }
             const saved = await record(
               db,
@@ -709,11 +710,11 @@ async function execute(db: pg.Client) {
           await db.query(dry ? "release savepoint collection_item" : "commit");
           for (const e of events) log(e.event, e.details);
           if (events.some((e) => e.event === "created"))
-            rows = await identities(db);
+            rows = await knownIdentities(db, dry);
         } catch (e) {
           await db.query(
             dry ? "rollback to savepoint collection_item" : "rollback",
-          );
+          ).catch(() => undefined);
           throw e;
         }
       }
@@ -738,8 +739,11 @@ async function execute(db: pg.Client) {
     if (rest.pending) log("paused", { pending: rest.pending, resume_run: id });
     await summary(db, id);
   } finally {
-    if (outer) await db.query("rollback");
-    await db.query("select pg_advisory_unlock(731905,$1)", [lockKey]);
+    // A stalled connection fails these too, and that must not hide the step that failed first.
+    // runCycle closes the connection straight after, which releases the lock either way.
+    const unanswered = () => undefined;
+    if (outer) await db.query("rollback").catch(unanswered);
+    await db.query("select pg_advisory_unlock(731905,$1)", [lockKey]).catch(unanswered);
   }
 }
 async function runCycle() {
@@ -847,6 +851,8 @@ async function main() {
   await withHealth("stopped", { cycle });
 }
 main().catch((e) => {
-  console.error(e.message);
+  // The step that failed, by name: a timeout alone does not say which read it was.
+  const step = /at async (?:Object\.)?(\w+) \(.*?([\w-]+\.ts:\d+)/.exec(e.stack ?? "");
+  console.error(e.message + (step ? ` (${step[1]}, ${step[2]})` : ""));
   process.exitCode = 1;
 });

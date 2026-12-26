@@ -38,6 +38,11 @@ export const hostsOf = (urls: string[]) => [
   })),
 ];
 
+/** The hosts of every address anywhere in a value, such as a queued task or a draft. */
+export const hostsIn = (value: unknown) => hostsOf(
+  (JSON.stringify(value) ?? "").match(/https?:\/\/[^\s"\\<>]+/g)?.filter((url) => URL.canParse(url)) ?? [],
+);
+
 export function startScreening() {
   if (!automatedTermsEnabled()) return false;
   enableAutomatedScreening((decision) => pending.push(decision));

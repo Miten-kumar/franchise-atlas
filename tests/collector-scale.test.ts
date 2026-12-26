@@ -5,7 +5,7 @@ import {
   entityWebsite,
 } from "../scripts/collector/brand-index";
 import { directoryMap, listPages, seeds } from "../scripts/collector/sources";
-import { passing, taskKey } from "../scripts/collector/store";
+import { passing, sameProject, taskKey } from "../scripts/collector/store";
 import lightLogos from "../data/light-logos.json";
 import sharp from "sharp";
 import { distinctBrandScope, freshProgrammes, programmeKey, programmes } from "../scripts/collector/programmes";
@@ -218,4 +218,21 @@ test("a white logo is accepted only when an editor listed it for the dark tile",
   t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(white), { headers: { "content-type": "image/png" } }));
   assert.equal(await isImage(lightLogos[0], "logo"), true);
   assert.equal(await isImage("https://brand.example/white.png", "logo"), false);
+});
+
+test("the known-brand list is read over the API only for the same project", () => {
+  const env = {
+    NEXT_PUBLIC_SUPABASE_URL: "https://abcdefgh.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "key",
+    COLLECTOR_DATABASE_URL: "postgresql://collector.abcdefgh:p%40ss@aws-0-region.pooler.supabase.com:5432/postgres",
+  };
+  assert.equal(sameProject(env), true);
+  assert.equal(sameProject({ ...env, COLLECTOR_DATABASE_URL: "postgresql://postgres:p@db.abcdefgh.supabase.co:5432/postgres" }), true);
+  for (const other of [
+    { COLLECTOR_DATABASE_URL: undefined },
+    { COLLECTOR_DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:55422/postgres" },
+    { COLLECTOR_DATABASE_URL: "postgresql://collector.other:p@aws-0-region.pooler.supabase.com:5432/postgres" },
+    { SUPABASE_SERVICE_ROLE_KEY: undefined },
+    { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:55421" },
+  ]) assert.equal(sameProject({ ...env, ...other }), false);
 });

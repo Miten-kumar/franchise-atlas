@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { screenTerms, SCREENER_VERSION, hydratePolicies } from "../scripts/collector/http";
+import { hostsIn } from "../scripts/collector/policy";
 import { programmeLinks, wikipediaCategories } from "../scripts/collector/sources";
 import { servesIndia, wikidataWebsite } from "../scripts/collector/brand-index";
 
@@ -42,6 +43,16 @@ test("only permitted decisions from the current screener are reused", () => {
   // is re-screened rather than trusted.
   assert.equal(hydratePolicies(rows), 1);
   assert.equal(hydratePolicies([]), 0);
+});
+
+test("the sites a wave will read are found wherever the task names them", () => {
+  const tasks = [
+    { kind: "official", url: "https://www.a.test/franchise?x=1", lead: { name: "A", source: "https://b.test/list" } },
+    { kind: "match", lead: { name: "No address", source: "OpenStreetMap" } },
+  ];
+  assert.deepEqual(hostsIn(tasks).sort(), ["a.test", "b.test", "www.a.test", "www.b.test"]);
+  assert.deepEqual(hostsIn([]), []);
+  assert.deepEqual(hostsIn(undefined), []);
 });
 
 test("programme links are found by link text and by path, best match first", () => {
