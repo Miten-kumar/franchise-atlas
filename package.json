@@ -40,6 +40,7 @@
     "franchise:leads": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/collector/leads.ts",
     "franchise:images": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/collector/images.ts",
     "franchise:investment": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/collector/investment.ts",
+    "franchise:details": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/collector/details.ts",
     "franchise:monitor": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/collector/monitor.ts",
     "advisor:eval": "node --use-system-ca --env-file-if-exists=.env.local --import tsx scripts/intelligence/advisor-eval.ts",
     "intel:bench": "node --import tsx scripts/intelligence/bench-intent.ts"
