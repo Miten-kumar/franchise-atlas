@@ -2482,6 +2482,38 @@ hr {
   padding: clamp(20px, 4vw, 32px);
   box-shadow: var(--shadow-sm);
 }
+.lf-autofill summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lf-autofill summary svg {
+  color: var(--green);
+}
+.lf-autofill summary .lf-opt {
+  margin-left: auto;
+}
+.lf-autofill[open] summary {
+  margin-bottom: 18px;
+}
+.lf-found {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lf-found a {
+  display: block;
+  font-weight: 650;
+}
+.lf-found q {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
 .lf-head {
   display: flex;
   align-items: flex-start;
@@ -3801,4 +3833,51 @@ a[aria-label^="Source "] {
   border-radius: var(--r-pill);
   padding: 2px 9px;
   margin-right: 2px;
+}
+.offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.offer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.offer-list li {
+  display: grid;
+  gap: 6px;
+}
+.offer-list p {
+  margin: 0;
+}
+.offer-list blockquote {
+  margin: 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.offer-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.offer-warning svg {
+  flex-shrink: 0;
+  color: var(--gold-ink);
+}
+.offer-report h2 {
+  margin-bottom: 12px;
+}
+.offer-questions {
+  list-style: decimal;
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
 }

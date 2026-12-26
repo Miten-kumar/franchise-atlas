@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { listBrands, listPublicSearchIdentities } from "@/lib/db";
-import { matches } from "@/lib/catalog";
-import { parseIntent } from "@/lib/intelligence/intent";
-import { fitScore, type AdvisorProfile } from "@/lib/advisor/fit";
-import { evidencePack } from "@/lib/advisor/evidence";
+import { askForDetails, shortlist } from "@/lib/advisor/shortlist";
 import { templateAnswer } from "@/lib/advisor/template";
 import { requestExplanation } from "@/lib/advisor/explain";
 import { validateAnswer, type Validated } from "@/lib/advisor/answer";
@@ -42,28 +39,18 @@ export async function POST(request: Request) {
   }
 
   const identities = await listPublicSearchIdentities();
-  const intent = parseIntent(parsed.query, { brands: identities.map((b) => b.name) });
-  const brands = await listBrands();
-  const candidates = brands.filter((b) => matches(b, intent.filters));
-
-  const profile: AdvisorProfile = {
-    budget: intent.filters.budget ? Number(intent.filters.budget) : undefined,
-    city: intent.filters.city,
-    state: intent.filters.state,
-    category: intent.filters.category,
-  };
-  const ranked = candidates
-    .map((brand) => ({ brand, fit: fitScore(brand, profile) }))
-    .sort((a, b) => b.fit.total - a.fit.total)
-    .slice(0, 5);
-  const packs = ranked.map(({ brand, fit }) => evidencePack(brand, fit));
+  const { intent, understood, packs } = shortlist(
+    parsed.query,
+    await listBrands(),
+    identities.map((b) => b.name),
+  );
 
   if (!packs.length) {
     return Response.json({
       filters: intent.filters,
       matched: intent.matched,
       usedModel: false,
-      ...withFacts(templateAnswer(packs), packs),
+      ...withFacts(understood ? templateAnswer(packs) : askForDetails, packs),
     });
   }
 
@@ -73,7 +60,7 @@ export async function POST(request: Request) {
         token: process.env.OPENAI_API_KEY!,
         model: aiModel!,
       });
-      const validated = validateAnswer(answer, packs);
+      const validated = validateAnswer(answer, packs, parsed.query, templateAnswer(packs).summary);
       if (validated.picks.length)
         return Response.json({
           filters: intent.filters,

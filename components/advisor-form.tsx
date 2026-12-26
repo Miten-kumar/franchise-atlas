@@ -126,7 +126,7 @@ export function AdvisorForm() {
         }}
       >
         <label className="field" htmlFor="advisor-query">
-          Describe what you're looking for
+          Describe what you&apos;re looking for
           <textarea
             id="advisor-query"
             rows={3}

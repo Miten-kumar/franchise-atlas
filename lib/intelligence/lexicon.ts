@@ -43,12 +43,18 @@ export const floorCues = [
   "થી વધુ", "ઉપર", "ઓછામાં ઓછું",
 ];
 
+/** Gujarati writes these onto the end of the word: "સુરતમાં", "દુકાનની". */
+export const gujaratiEndings = ["માંથી", "માં", "ની", "નો", "નું", "ના", "ને", "થી"];
+
 /** Category and subcategory vocabulary. `subcategory` is a free-text hint that
  * goes to the existing q/relevance path, never a new enum. */
 export const categoryTerms: {
   terms: string[];
   category: string;
   subcategory?: string;
+  /** Names the premises rather than the business: "a shop for a food
+   * franchise" is about food. Used only when nothing else was named. */
+  generic?: boolean;
 }[] = [
   {
     terms: ["chai", "tea", "cafe", "café", "coffee", "chai ni", "tapri", "चाय", "कॉफ़ी", "कैफे", "ચા", "કોફી", "કેફે"],
@@ -65,7 +71,7 @@ export const categoryTerms: {
     category: "Food & Beverage",
   },
   {
-    terms: ["restaurant", "qsr", "quick service", "fast food", "pizza", "burger", "food", "khana", "hotel", "dhaba", "रेस्टोरेंट", "फास्ट फूड", "खाना", "રેસ્ટોરન્ટ", "ફાસ્ટ ફૂડ", "ખાવાનું"],
+    terms: ["restaurant", "qsr", "quick service", "fast food", "pizza", "burger", "food", "फूड", "ફૂડ", "khana", "hotel", "dhaba", "रेस्टोरेंट", "फास्ट फूड", "खाना", "રેસ્ટોરન્ટ", "ફાસ્ટ ફૂડ", "ખાવાનું"],
     category: "Food & Beverage",
   },
   {
@@ -79,12 +85,12 @@ export const categoryTerms: {
     subcategory: "dairy",
   },
   {
-    terms: ["preschool", "pre school", "playschool", "play school", "kindergarten", "nursery", "balmandir", "प्रीस्कूल", "प्ले स्कूल", "પ્રીસ્કૂલ", "બાલમંદિર"],
+    terms: ["preschool", "pre school", "playschool", "play school", "kindergarten", "nursery", "balmandir", "प्रीस्कूल", "प्ले स्कूल", "પ્રીસ્કૂલ", "પ્રિસ્કૂલ", "બાલમંદિર"],
     category: "Education",
     subcategory: "preschool",
   },
   {
-    terms: ["sports academy", "academy", "sports", "skill centre", "skill center", "computer classes", "स्पोर्ट्स", "अकादमी", "સ્પોર્ટ્સ", "અકાદમી"],
+    terms: ["sports academy", "academy", "sports", "skill centre", "skill center", "computer classes", "computer training", "training centre", "training center", "स्पोर्ट्स", "अकादमी", "સ્પોર્ટ્સ", "અકાદમી"],
     category: "Education",
   },
   {
@@ -97,7 +103,7 @@ export const categoryTerms: {
     subcategory: "beauty",
   },
   {
-    terms: ["clinic", "diagnostic", "diagnostics", "pathology", "lab", "pharmacy", "medical", "dawa", "hospital", "क्लिनिक", "दवा", "पैथोलॉजी", "ક્લિનિક", "દવા", "લેબ"],
+    terms: ["clinic", "diagnostic", "diagnostics", "pathology", "lab", "pharmacy", "medical", "dawa", "hospital", "मेडिकल", "મેડિકલ", "क्लिनिक", "दवा", "पैथोलॉजी", "ક્લિનિક", "દવા", "લેબ"],
     category: "Health & Wellness",
     subcategory: "diagnostics",
   },
@@ -130,7 +136,7 @@ export const categoryTerms: {
     subcategory: "eyewear",
   },
   {
-    terms: ["clothing", "garment", "apparel", "fashion", "kapda", "कपड़े", "કપડાં"],
+    terms: ["clothing", "garment", "apparel", "fashion", "kapda", "kapde", "कपड़े", "कपड़ा", "કપડાં", "કપડા"],
     category: "Retail",
     subcategory: "apparel",
   },
@@ -139,8 +145,13 @@ export const categoryTerms: {
     category: "Retail",
   },
   {
-    terms: ["supermarket", "grocery", "kirana", "mart", "store", "shop", "retail", "dukan", "dukaan", "किराना", "दुकान", "रिटेल", "કરિયાણા", "દુકાન", "રિટેલ"],
+    terms: ["supermarket", "grocery", "kirana", "retail", "किराना", "रिटेल", "કરિયાણા", "રિટેલ"],
     category: "Retail",
+  },
+  {
+    terms: ["mart", "store", "shop", "dukan", "dukaan", "दुकान", "દુકાન"],
+    category: "Retail",
+    generic: true,
   },
 ];
 

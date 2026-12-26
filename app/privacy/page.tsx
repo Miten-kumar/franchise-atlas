@@ -19,6 +19,20 @@ export default function Page() {
           </p>
         </section>
         <section className="panel">
+          <h2>Offer checker</h2>
+          <p>
+            We do not store the offer text you paste. We remove phone numbers,
+            email addresses and ID or account numbers that we recognise, and may
+            then send the remaining text to OpenAI to read it. Remove names and
+            other private details before you paste.
+          </p>
+          <p>
+            The “Fill from a brochure” box on the brand listing form handles its
+            text the same way. We receive only the form you then review and
+            submit.
+          </p>
+        </section>
+        <section className="panel">
           <h2>Directory analytics</h2>
           <p>
             We count common searches, searches with no results, profile views,

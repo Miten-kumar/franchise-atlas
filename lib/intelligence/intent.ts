@@ -5,9 +5,10 @@
  * What this module may decide: which tool answers the question, and which
  * catalogue filter values the sentence named. What it may never decide: any
  * fact about a brand. Facts stay in the database behind these filters. */
+import { areaExpression } from "../advisor/fit";
 import { states, type Filters } from "../catalog";
 import { investmentBands } from "../investment";
-import { fuzzyNameMatch, searchText } from "../search";
+import { searchText } from "../search";
 import cityData from "../../data/geography/india-cities.json";
 import {
   asciiDigits,
@@ -17,6 +18,7 @@ import {
   cityAliases,
   floorCues,
   functionWords,
+  gujaratiEndings,
   modelTerms,
   moneyUnits,
   placeCues,
@@ -84,13 +86,26 @@ const vocabulary = new Set(
 const blocked = (token: string) =>
   functionWords.has(token) || vocabulary.has(token);
 
+const ending = `(?:${gujaratiEndings.join("|")})`;
+const endingPattern = new RegExp(`^(.+?)(${ending})$`);
+/** "સુરતમાં" → "સુરત માં", but only when that uncovers a word already known, so
+ * "પટના" and "કંપની" stay whole. */
+function splitEndings(tokens: string[]) {
+  const known = (word: string) => vocabulary.has(word) || places().has(word) || stateWords.has(word);
+  return tokens.flatMap((token) => {
+    const parts = known(token) ? null : token.match(endingPattern);
+    return parts && known(parts[1]) ? [parts[1], parts[2]] : [token];
+  });
+}
+const stateWords = new Set(Object.keys(stateAliases).map(norm));
+
 const unitPattern = moneyUnits
   .flatMap((entry) => entry.terms)
   .sort((a, b) => b.length - a.length)
   .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   .join("|");
 const moneyExpression = new RegExp(
-  "(\\d+(?:\\.\\d+)?)\\s*(" + unitPattern + ")?(?![a-z\\u0900-\\u0aff])",
+  "(\\d+(?:\\.\\d+)?)\\s*(" + unitPattern + `)?(?=${ending}(?![\\u0a80-\\u0aff])|(?![a-z\\u0900-\\u0aff]))`,
   "gi",
 );
 const multiplier = (unit: string | undefined) =>
@@ -103,7 +118,9 @@ const multiplier = (unit: string | undefined) =>
  * number only counts as money at a thousand or more, so "3 outlets" is left
  * alone. In a range the first figure inherits the second figure's unit. */
 function readMoney(query: string) {
+  // A shop size is a number too: "1,200 sq ft" is not a ₹1,200 budget.
   const text = asciiDigits(query)
+    .replace(areaExpression, " ")
     .replace(/(\d),(?=\d)/g, "$1")
     .toLowerCase();
   const found = [...text.matchAll(moneyExpression)].map((match) => ({
@@ -199,11 +216,34 @@ function readPlace(tokens: string[]): {
   return { filters, matched, count: seen.size + (state ? 1 : 0) };
 }
 
+/** Whether two words differ by no more than a typing slip: one letter, or two
+ * in a long word. */
+function nearWord(a: string, b: string) {
+  if (a === b) return true;
+  const shortest = Math.min(a.length, b.length);
+  const allowed = shortest >= 7 ? 2 : shortest >= 4 ? 1 : 0;
+  if (Math.abs(a.length - b.length) > allowed) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + Number(a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length] <= allowed;
+}
+
+/** Words that describe a business or a place rather than name one brand. */
+const ordinary = (word: string) =>
+  blocked(word) || stateWords.has(word) || places().has(word);
+
 /** Resolves catalogue brand names, then takes their words out of the sentence.
  * A brand is the subject of the query, so its own words must not also act as
  * cues: "Tea Time vs Chai Sutta Bar" compares two brands rather than searching
- * for tea. The second pass uses the directory's own fuzzy name match, so
- * "chai suta bar" and "lenscart" still reach the right profile. */
+ * for tea. The second pass forgives a typing slip in each word, so "chai suta
+ * bar" and "lenscart" still reach the right profile. Every word of the name
+ * must be there: with thousands of names, sharing only "salon" or "Mumbai" with
+ * one of them is chance, not a mention. */
 function resolveBrands(tokens: string[], names: string[]) {
   const found: string[] = [];
   const used = tokens.map(() => false);
@@ -214,18 +254,16 @@ function resolveBrands(tokens: string[], names: string[]) {
     for (const name of ordered) {
       if (found.includes(name)) continue;
       const words = norm(name).split(" ");
+      if (words.every(ordinary)) continue;
       for (let start = 0; start + words.length <= tokens.length; start++) {
         const window = tokens.slice(start, start + words.length);
         if (window.some((_, offset) => used[start + offset])) continue;
-        const text = window.join(" ");
         if (exact) {
-          if (text !== words.join(" ")) continue;
+          if (window.join(" ") !== words.join(" ")) continue;
         } else if (
-          // Without this, "dry clean" reached UClean and took the category
-          // vocabulary with it.
-          text.length < 6 ||
-          (window.length === 1 && blocked(text)) ||
-          !fuzzyNameMatch(norm(name), text)
+          window.join(" ").length < 6 ||
+          window.every(ordinary) ||
+          !window.every((word, offset) => nearWord(word, words[offset]))
         )
           continue;
         found.push(name);
@@ -247,7 +285,7 @@ export function parseIntent(
   query: string,
   options: ParseOptions = {},
 ): ParsedIntent {
-  const whole = pad(query.slice(0, 200));
+  const whole = pad(splitEndings(norm(query.slice(0, 200)).split(" ")).join(" "));
   const matched: string[] = [];
   const filters: Filters = {};
 
@@ -275,6 +313,7 @@ export function parseIntent(
     .filter((item) => item.term)
     .sort(
       (a, b) =>
+        Number(Boolean(a.entry.generic)) - Number(Boolean(b.entry.generic)) ||
         Number(Boolean(b.entry.subcategory)) -
           Number(Boolean(a.entry.subcategory)) ||
         b.term!.length - a.term!.length,

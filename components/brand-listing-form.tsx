@@ -21,8 +21,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { submitBrandListing } from "@/app/contact/actions";
+import { ListingAutofill } from "@/components/listing-autofill";
 import { categories } from "@/lib/catalog";
 import { submissionImageMaxBytes, submissionImageTypes } from "@/lib/intake";
+import type { Suggestion } from "@/lib/listing/draft";
 
 type Errors = Record<string, string>;
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -347,6 +349,18 @@ export function BrandListingForm({ enabled }: { enabled: boolean }) {
   const [errors, setErrors] = useState<Errors>({});
   const [money, setMoney] = useState<Record<string, string>>({});
   const [messageLength, setMessageLength] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  /** Never overwrites what the owner typed, and never submits. */
+  function fill({ field, value }: Suggestion) {
+    const el = formRef.current?.elements.namedItem(field) as Control | null;
+    if (!el || el.value.trim()) return false;
+    el.value = value;
+    if (field === "minInvestment" || field === "maxInvestment" || field === "franchiseFee")
+      setMoney((prev) => ({ ...prev, [field]: value }));
+    revalidate(el, true);
+    return true;
+  }
 
   function revalidate(el: Control, force = false) {
     const form = el.form;
@@ -431,11 +445,14 @@ export function BrandListingForm({ enabled }: { enabled: boolean }) {
 
   return (
     <form
+      ref={formRef}
       action={action}
       onSubmit={onSubmit}
       noValidate
       className="listing-form"
     >
+      <ListingAutofill onFill={fill} />
+
       <Section
         step={1}
         icon={<User size={18} />}

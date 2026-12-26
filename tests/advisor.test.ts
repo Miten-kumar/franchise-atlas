@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fitScore, parseArea } from "../lib/advisor/fit";
+import { bundledBrands, cases as evalCases, problems } from "../scripts/intelligence/advisor-eval";
+import { shortlist } from "../lib/advisor/shortlist";
+import { areaFromQuery, fitScore, parseArea } from "../lib/advisor/fit";
+import { answerLanguage } from "../lib/advisor/explain";
 import { evidencePack } from "../lib/advisor/evidence";
 import { validateAnswer } from "../lib/advisor/answer";
 import { templateAnswer } from "../lib/advisor/template";
@@ -188,4 +191,95 @@ test("templateAnswer with no candidates says so plainly", () => {
   const answer = templateAnswer([]);
   assert.equal(answer.picks.length, 0);
   assert.match(answer.summary, /No published brand matched/);
+});
+
+function answerWith(summary: string, reason: string, query = "") {
+  const b = brand();
+  const pack = evidencePack(b, fitScore(b, { budget: 2_000_000 }));
+  const cite = [pack.facts.find((f) => f.label === "Investment")!.id];
+  return validateAnswer(
+    { summary, picks: [{ slug: b.slug, reasons: [{ text: reason, cite }], cautions: [] }], missing: [], followUp: null },
+    [pack],
+    query,
+    "fallback",
+  );
+}
+
+test("validateAnswer compares whole amounts, not digits inside them", () => {
+  assert.equal(answerWith("ok", "Needs ₹10–15 lakh.").picks.length, 1);
+  assert.equal(answerWith("ok", "Needs ₹10,00,000 or more.").picks.length, 1);
+  assert.equal(answerWith("ok", "Needs only ₹1 lakh.").picks.length, 0);
+  assert.equal(answerWith("ok", "Needs ₹15 crore.").picks.length, 0);
+});
+
+test("validateAnswer replaces a summary with an unsupported figure", () => {
+  const reason = "Needs ₹10 lakh.";
+  assert.equal(answerWith("Starts at ₹4 lakh.", reason).summary, "fallback");
+  assert.equal(answerWith("1 brand fits your ₹20 lakh budget.", reason, "I have 20 lakh").summary, "1 brand fits your ₹20 lakh budget.");
+  assert.equal(answerWith("Test Brand starts at ₹10 lakh.", reason).summary, "Test Brand starts at ₹10 lakh.");
+});
+
+test("validateAnswer drops talk of its own workings and offers the page cannot keep", () => {
+  const b = brand();
+  const pack = evidencePack(b, fitScore(b, { budget: 2_000_000 }));
+  const check = (summary: string, missing: string[], followUp: string | null) =>
+    validateAnswer({ summary, picks: [], missing, followUp }, [pack], "", "fallback");
+  assert.equal(check("The supplied pack shows one match.", [], null).summary, "fallback");
+  assert.deepEqual(check("ok", ["royalty", "Not in the evidence packs"], null).missing, ["royalty"]);
+  assert.equal(check("ok", [], "Would you like me to make a checklist?").followUp, null);
+  assert.equal(check("ok", [], "Tell me more.").followUp, null);
+  assert.equal(check("ok", [], "Which city are you looking in?").followUp, "Which city are you looking in?");
+});
+
+test("areaFromQuery reads the shop size and not the budget", () => {
+  assert.equal(areaFromQuery("I have ₹15 lakh, 300 sq ft, Ahmedabad"), 300);
+  assert.equal(areaFromQuery("I have ₹15 lakh in Ahmedabad"), undefined);
+});
+
+test("the advisor reads every sentence of the quality test correctly", () => {
+  const brands = bundledBrands();
+  // Published names that share an ordinary word with many sentences. Loose
+  // matching once read "salon franchise in Mumbai" as the brand Mumbai Kulfi.
+  const names = [
+    ...brands.map((b) => b.name),
+    ...["Mumbai Kulfi", "Sunrise Preschool", "Retail Star", "Cherry Institute", "Pizza Burst", "eSeva Kerala"],
+    ...["Manohar Chai", "Monsoon Salon", "Acharya Coaching", "Sahas Ki Dukaan", "Shake Square"],
+  ];
+  for (const item of evalCases) assert.deepEqual(problems(item, brands, names).found, [], item.q);
+});
+
+test("a named brand is the only one shown, and its alternatives leave it out", () => {
+  const brands = bundledBrands();
+  const names = brands.map((b) => b.name);
+  assert.deepEqual(shortlist("Lenskart franchise cost", brands, names).packs.map((p) => p.name), ["Lenskart"]);
+  const others = shortlist("franchises similar to Chai Sutta Bar", brands, names).packs;
+  assert.ok(others.length && others.every((p) => p.name !== "Chai Sutta Bar"));
+});
+
+test("a shop size is not read as a budget", () => {
+  const { profile } = shortlist("1,000 to 1,500 sq ft in Indore for food", bundledBrands(), []);
+  assert.equal(profile.budget, undefined);
+  assert.equal(profile.areaSqft, 1500);
+});
+
+test("a visitor's own budget may be compared with a cited figure, never passed off as one", () => {
+  const b = brand();
+  const pack = evidencePack(b, fitScore(b, { budget: 7_700_000 }));
+  const fact = pack.facts.find((f) => f.label === "Investment")!;
+  const kept = (text: string) =>
+    validateAnswer(
+      { summary: "test", picks: [{ slug: b.slug, reasons: [{ text, cite: [fact.id] }], cautions: [] }], missing: [], followUp: null },
+      [pack],
+      "food franchise under 77 lakh",
+    ).picks.length;
+  assert.equal(kept(`The investment is ${fact.value}, inside your ₹77 lakh budget.`), 1);
+  assert.equal(kept("The investment is ₹77 lakh."), 0);
+  assert.equal(kept("Your investment here is ₹77 lakh."), 0);
+  assert.equal(kept(`The investment is ${fact.value}, inside your ₹88 lakh budget.`), 0);
+});
+
+test("the answer language follows the sentence", () => {
+  const start: Record<string, string> = { en: "English", gu: "Gujarati, in Gujarati", hi: "Hindi, in Devanagari", "gu-latin": "Gujarati, in Latin", "hi-latin": "Hindi, in Latin" };
+  for (const item of evalCases) assert.ok(answerLanguage(item.q).startsWith(start[item.lang]), item.q + " → " + answerLanguage(item.q));
+  assert.equal(answerLanguage("tell me about Tumbledry"), "English");
 });

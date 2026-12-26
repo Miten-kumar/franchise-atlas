@@ -19,6 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     "/directory",
     "/booking",
     "/calculators",
+    "/offer-check",
     ...investmentBands
       .filter((band) =>
         brands.some((b) => matches(b, { investment: band.value })),

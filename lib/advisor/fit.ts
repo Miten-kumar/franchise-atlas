@@ -3,6 +3,7 @@
  * from the published catalogue. See docs/AI_ADVISOR_PLAN.md. */
 import type { Brand, Profile } from "../catalog";
 import { startingInvestmentBand } from "../investment";
+import { indicArea, normalizeOffer } from "../offer/indic";
 
 export type AdvisorProfile = {
   budget?: number;
@@ -27,6 +28,21 @@ export function parseArea(text: string | undefined): { min: number; max: number 
     .filter((n) => Number.isFinite(n) && n > 0);
   if (!numbers.length) return undefined;
   return { min: Math.min(...numbers), max: Math.max(...numbers) };
+}
+
+/** A shop size as visitors write it. In "200 to 500 sq ft" the last figure is
+ * the space they have. */
+export const areaExpression = new RegExp(
+  `(?:\\d[\\d,]*\\s*(?:-|–|to)\\s*)?(\\d[\\d,]*)\\s*(?:sq\\.?\\s?(?:ft|feet)|sqft|square\\s?f(?:ee|oo)t|${indicArea})`,
+  "i",
+);
+
+/** The shop size in a visitor's sentence. Unlike parseArea it reads only the
+ * number beside the unit, because the sentence usually holds a budget too. */
+export function areaFromQuery(query: string): number | undefined {
+  const found = normalizeOffer(query).match(areaExpression);
+  const size = found && Number(found[1].replace(/,/g, ""));
+  return size && size > 0 ? size : undefined;
 }
 
 export type SubScores = {

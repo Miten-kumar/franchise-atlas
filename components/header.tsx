@@ -12,6 +12,7 @@ import {
   Calculator,
   GitCompareArrows,
   Sparkles,
+  FileSearch,
   Utensils,
   ShoppingBag,
   BookOpen,
@@ -43,6 +44,12 @@ const discover: Item[] = [
     label: "Ask the advisor",
     detail: "Describe your budget and get a cited shortlist",
     icon: Sparkles,
+  },
+  {
+    href: "/offer-check",
+    label: "Check an offer",
+    detail: "Find costs and warning signs before you pay",
+    icon: FileSearch,
   },
   {
     href: "/directory",
