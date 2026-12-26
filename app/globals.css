@@ -2051,6 +2051,33 @@ hr {
   filter: saturate(0.55);
   pointer-events: none;
 }
+/* The brand's own logo stands in for a missing photograph. The faint outline keeps a
+   white logo visible on the light tile. */
+.brand-mark.has-logo {
+  background: linear-gradient(160deg, #fff, var(--tint, #e9ece8));
+}
+.brand-mark.has-logo.light-logo {
+  background: #24443a;
+}
+.brand-mark.has-logo .brand-mark-letters {
+  animation: mark-appear 0.3s 2.5s both;
+}
+.brand-mark.has-logo.light-logo .brand-mark-letters {
+  color: #fff;
+}
+@keyframes mark-appear {
+  from {
+    opacity: 0;
+  }
+}
+.brand-mark-logo {
+  object-fit: contain;
+  padding: 34px 40px 30px;
+  filter: drop-shadow(0 0 1px rgb(20 40 30 / 0.45));
+}
+.brand-mark.compact .brand-mark-logo {
+  padding: 3px;
+}
 .brand-mark-letters {
   position: relative;
   font-family: var(--head);
@@ -2981,6 +3008,9 @@ textarea.lf-input {
   border-radius: 6px;
   background: #fff;
   flex: none;
+}
+.brand-logo.light-logo {
+  background: #24443a;
 }
 .profile-title,
 .brand-card-title {

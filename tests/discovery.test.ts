@@ -31,20 +31,26 @@ test("a brand with no photograph on file gets a monogram, never a stock photo", 
   assert.deepEqual(future, {
     kind: "placeholder",
     monogram: "NB",
-    label: "No brand image on file",
+    label: "New Brand",
   });
   // The parent category rides along so the placeholder can show generic
-  // category artwork. It never turns the placeholder into a photograph: the
-  // kind and the "no brand image" label are unchanged.
+  // category artwork. It never turns the placeholder into a photograph.
   assert.deepEqual(
     brandCover({ slug: "new-brand", name: "New Brand", category: "Retail" }),
     {
       kind: "placeholder",
       monogram: "NB",
-      label: "No brand image on file",
+      label: "New Brand",
       category: "Retail",
     },
   );
+  // The brand's own logo takes the monogram's place, and a photograph still wins.
+  const logo = { src: "https://brand.example/logo.png", source: "https://brand.example/", alt: "New Brand logo" };
+  const marked = brandCover({ slug: "new-brand", name: "New Brand", logo });
+  assert.equal(marked.kind, "placeholder");
+  assert.equal(marked.kind === "placeholder" && marked.logo, logo.src);
+  const cover = { src: "https://brand.example/shop.jpg", source: "https://brand.example/", alt: "Shop" };
+  assert.equal(brandCover({ slug: "new-brand", name: "New Brand", logo, cover }).kind, "photo");
   // A single-word name still yields two letters, punctuation is ignored, and a
   // possessive "s" is not mistaken for a second word.
   assert.equal(monogram("Giani’s"), "GI");

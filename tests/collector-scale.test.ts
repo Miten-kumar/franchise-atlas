@@ -5,10 +5,12 @@ import {
   entityWebsite,
 } from "../scripts/collector/brand-index";
 import { directoryMap, listPages, seeds } from "../scripts/collector/sources";
-import { taskKey } from "../scripts/collector/store";
+import { passing, taskKey } from "../scripts/collector/store";
+import lightLogos from "../data/light-logos.json";
+import sharp from "sharp";
 import { distinctBrandScope, freshProgrammes, programmeKey, programmes } from "../scripts/collector/programmes";
 import { match } from "../scripts/collector/identity";
-import { headerLogo, isPlaceholder, offersFranchise } from "../scripts/collector/brand-images";
+import { headerLogo, isImage, isPlaceholder, logoCandidates, offersFranchise } from "../scripts/collector/brand-images";
 import { readCover } from "../scripts/collector/extract";
 import rejectedImages from "../scripts/collector/rejected-images.json";
 import type { Identity } from "../scripts/collector/types";
@@ -184,4 +186,36 @@ test("a draft needs a page that offers a franchise in India", () => {
   const menu = "<nav>Home Franchise Contact</nav><p>Fresh cakes across India.</p>";
   assert.equal(offersFranchise(menu, "https://cakes.example/"), undefined);
   assert.ok(offersFranchise(menu, "https://cakes.example/franchise"));
+});
+test("a logo the header does not name is still offered, and another company's is not", () => {
+  const page = "https://londejewellers.com/";
+  const found = logoCandidates(
+    `<head><link rel="apple-touch-icon" href="/touch.png"></head>
+     <a href="/"><img src="/images/mark.png"></a>
+     <div class="site-logo"><img src="/images/londe.webp" alt="Londe"></div>
+     <div class="client-row"><img src="/images/acme-logo.png"></div>
+     <a href="/shop"><img src="/images/ring.jpg"></a>`,
+    page,
+  );
+  assert.deepEqual(found, [
+    { src: page + "images/londe.webp", kind: "logo" },
+    { src: page + "images/mark.png", kind: "logo" },
+    { src: page + "touch.png", kind: "icon" },
+  ]);
+});
+
+test("only a passing connection failure is tried again", () => {
+  assert.equal(passing(Error("timeout expired")), true);
+  assert.equal(passing(Error("Connection terminated due to connection timeout")), true);
+  assert.equal(passing(Object.assign(Error("getaddrinfo"), { code: "EAI_AGAIN" })), true);
+  assert.equal(passing(Error("password authentication failed for user")), false);
+  assert.equal(passing(Object.assign(Error("connect"), { code: "ECONNREFUSED" })), false);
+});
+
+test("a white logo is accepted only when an editor listed it for the dark tile", async (t) => {
+  const mark = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect x="20" y="20" width="160" height="40" fill="#fff"/></svg>';
+  const white = await sharp(Buffer.from(mark)).png({ compressionLevel: 0 }).toBuffer();
+  t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(white), { headers: { "content-type": "image/png" } }));
+  assert.equal(await isImage(lightLogos[0], "logo"), true);
+  assert.equal(await isImage("https://brand.example/white.png", "logo"), false);
 });

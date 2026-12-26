@@ -31,24 +31,35 @@ export function taskKey(t: Task) {
 export function leadKey(l: Lead) {
   return hash(JSON.stringify([nameKey(l.name ?? ""), l.url ?? "", l.source]));
 }
+/** One slow route to the database must not cost a whole cycle, so opening the
+ * connection is tried three times. A refused password or address is not retried. */
 export async function connect() {
   const url =
     process.env.COLLECTOR_DATABASE_URL ||
     "postgresql://postgres:postgres@127.0.0.1:55422/postgres";
-  const db = new pg.Client({
-    connectionString: url,
-    application_name: "franchisedekho-collector",
-    connectionTimeoutMillis: 12000,
-    query_timeout: 60_000,
-  });
-  await db.connect();
-  try {
-    await db.query("set role franchise_collector");
-    return db;
-  } catch (error) {
-    await db.end();
-    throw error;
+  for (let attempt = 1; ; attempt++) {
+    const db = new pg.Client({
+      connectionString: url,
+      application_name: "franchisedekho-collector",
+      connectionTimeoutMillis: 12000,
+      query_timeout: 60_000,
+    });
+    try {
+      await db.connect();
+      await db.query("set role franchise_collector");
+      return db;
+    } catch (error) {
+      await db.end().catch(() => {});
+      if (attempt === 3 || !passing(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
   }
+}
+/** A failure that the next attempt may not meet: a timeout or a dropped route. */
+export function passing(error: unknown) {
+  const { code = "", message = "" } = error as { code?: string; message?: string };
+  return /^(ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE)$/.test(code) ||
+    /timeout expired|connection terminated|query read timeout/i.test(message);
 }
 export async function identities(db: pg.Client): Promise<Identity[]> {
   return (

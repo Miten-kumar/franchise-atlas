@@ -1,6 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useState } from "react";
+import { isLightLogo } from "@/lib/covers";
 
 export function BrandLogo({
   src,
@@ -15,7 +16,7 @@ export function BrandLogo({
   if (src === failed) return null;
   return (
     <Image
-      className="brand-logo"
+      className={"brand-logo" + (isLightLogo(src) ? " light-logo" : "")}
       src={src}
       alt={alt}
       width={size}

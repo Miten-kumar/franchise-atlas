@@ -16,10 +16,12 @@
  *   node --import tsx scripts/collector/images.ts --approved chosen.json --apply
  *
  * --clear-rejected removes from published profiles every image an editor has added to
- * rejected-images.json. No later pass picks a rejected image again. --from-page also
+ * rejected-images.json. No later pass picks a rejected image again. --logos reports
+ * marks for brands without a logo, from more places in the page. --from-page also
  * suggests photographs from the body of the page. It only reports, because a person
  * has to look at each one: a page does not say whether a photograph is the brand's
- * own. --approved then saves the [{ slug, src, source }] list that person chose, after
+ * own. --dead FILE lists saved addresses that no longer open, so that any pass can
+ * replace them. --approved then saves the [{ slug, src, source }] list that person chose, after
  * writing the profiles as they were to --backup.
  */
 import { createHash } from "node:crypto";
@@ -32,7 +34,7 @@ import { getDomain } from "tldts";
 import { brandSchema, httpUrl } from "../../lib/catalog";
 import { readCover, readLogo } from "./extract";
 import rejectedImages from "./rejected-images.json";
-import { headerLogo, isImage, isMark, isPhoto, namesBrand, pagePhotos } from "./brand-images";
+import { headerLogo, isImage, isMark, isPhoto, logoCandidates, namesBrand, pagePhotos } from "./brand-images";
 import { html, refreshPolicies } from "./http";
 import { flushPolicies, hostsOf, loadPolicies, startScreening } from "./policy";
 import { connect } from "./store";
@@ -49,6 +51,8 @@ const { values: a } = parseArgs({
     apply: { type: "boolean" },
     "clear-rejected": { type: "boolean" },
     "from-page": { type: "boolean" },
+    logos: { type: "boolean" },
+    dead: { type: "string" },
     approved: { type: "string" },
     backup: { type: "string" },
     only: { type: "string" },
@@ -61,7 +65,12 @@ const seed = a.seed ?? new Date().toISOString().slice(0, 10);
 const brandSeconds = 40;
 // A file with a JSON list of slugs, for a pass over newly added brands alone.
 const only = a.only ? new Set(z.array(z.string()).min(1).parse(JSON.parse(readFileSync(a.only, "utf8")))) : null;
+// Saved addresses that no longer open. They count as missing, so a pass can put
+// a working picture in their place; nothing is removed until one is found.
+const dead = new Set<string>(a.dead ? z.array(httpUrl).parse(JSON.parse(readFileSync(a.dead, "utf8"))) : []);
+const live = <T extends { src: string }>(image: T | undefined) => (image && !dead.has(image.src) ? image : undefined);
 if (a["from-page"] && a.apply) throw Error("--from-page only reports. Look at the pictures, then use --approved");
+if (a.logos && (a.apply || a["from-page"])) throw Error("--logos only reports, on its own. Look at the logos, then use --approved");
 if (a.approved && a.apply && !a.backup) throw Error("--approved needs --backup FILE");
 
 type Image = { src: string; source: string; alt: string };
@@ -149,22 +158,22 @@ async function main() {
 
   /** Saves the pictures a person chose from a --from-page report. */
   async function saveApproved(file: string) {
-    const chosen = z.array(z.strictObject({ slug: z.string(), src: httpUrl, source: httpUrl }))
+    const chosen = z.array(z.strictObject({ slug: z.string(), src: httpUrl, source: httpUrl, kind: z.enum(["cover", "logo"]).default("cover") }))
       .parse(JSON.parse(await readFile(file, "utf8")));
     const before: object[] = [];
-    const ready: { slug: string; brand: BrandRow; cover: Image; sources: BrandRow["profile"]["sources"] }[] = [];
-    const check = async ({ slug, src, source }: (typeof chosen)[number]) => {
+    const ready: { slug: string; brand: BrandRow; kind: "cover" | "logo"; image: Image; sources: BrandRow["profile"]["sources"] }[] = [];
+    const check = async ({ slug, src, source, kind }: (typeof chosen)[number]) => {
       const row = await editor.from("brands").select("confirmation," + columns).eq("slug", slug).maybeSingle<BrandRow & { confirmation: unknown }>();
       if (row.error || !row.data) { note("profile could not be read"); return; }
       const { confirmation, ...brand } = row.data;
       const site = getDomain(String(brand.profile.website ?? ""), { allowPrivateDomains: true });
-      if (brand.status !== "published" || confirmation || brand.profile.cover) { note("profile changed or already has a picture"); return; }
+      if (brand.status !== "published" || confirmation || live(brand.profile[kind])) { note("profile changed or already has a picture"); return; }
       if (!site || getDomain(source, { allowPrivateDomains: true }) !== site) { note("page is not on the brand's own site"); return; }
-      if ((rejectedImages as string[]).includes(src) || !(await isPhoto(src))) { note("picture turned down or no longer there"); return; }
+      if ((rejectedImages as string[]).includes(src) || !(await (kind === "logo" ? isImage(src, "logo") : isPhoto(src)))) { note("picture turned down or no longer there"); return; }
       before.push({ slug, ...brand });
       ready.push({
-        slug, brand,
-        cover: { src, source, alt: brand.profile.name + " image from its own site" },
+        slug, brand, kind,
+        image: { src, source, alt: brand.profile.name + (kind === "logo" ? " logo" : " image from its own site") },
         sources: cite(brand.profile.sources, source),
       });
     };
@@ -173,11 +182,11 @@ async function main() {
       for (let next; (next = queue.shift()); ) await check(next);
     }));
     if (a.apply) await writeFile(a.backup!, JSON.stringify(before, null, 1), { flag: "wx" });
-    for (const { slug, brand, cover, sources } of ready) {
-      const problem = await save(brand, slug, { cover, sources });
+    for (const { slug, brand, kind, image, sources } of ready) {
+      const problem = await save(brand, slug, { [kind]: image, sources });
       if (problem) { note(problem); continue; }
-      totals.covers++;
-      log(a.apply ? "images_written" : "images_found", { slug, cover: cover.src });
+      totals[kind === "logo" ? "logos" : "covers"]++;
+      log(a.apply ? "images_written" : "images_found", { slug, [kind]: image.src });
     }
   }
 
@@ -204,16 +213,29 @@ async function main() {
         String(profile.website),
       ]),
     ].slice(0, 4);
-    let { logo, cover } = profile;
+    let logo = live(profile.logo);
+    let cover = live(profile.cover);
     let refusal: string | undefined;
     let photo: { src: string; source: string } | undefined;
+    let mark: { src: string; source: string; kind: "logo" | "icon" } | undefined;
     for (const source of a["from-page"] ? pages.toReversed() : pages) {
-      if ((logo && cover) || signal.aborted) break;
+      if ((logo && cover) || mark?.kind === "logo" || signal.aborted) break;
       try {
         const page = await html(source);
         if (getDomain(page.url, { allowPrivateDomains: true }) !== site) continue;
         if (!namesBrand(page.body, site, profile.name)) {
           refusal = "page does not name the brand";
+          continue;
+        }
+        if (a.logos) {
+          const declared = readLogo(page.body, page.url) ?? headerLogo(page.body, page.url);
+          for (const found of [...(declared ? [{ src: declared, kind: "logo" as const }] : []), ...logoCandidates(page.body, page.url)]) {
+            if (signal.aborted || (mark && found.kind === "icon")) break;
+            if (await isImage(found.src, found.kind)) {
+              mark = { ...found, source };
+              break;
+            }
+          }
           continue;
         }
         if (!logo) {
@@ -238,13 +260,17 @@ async function main() {
         refusal = error instanceof Error ? error.message : String(error);
       }
     }
+    if (mark) {
+      totals.logos++;
+      return log("logo_suggested", { slug, name: profile.name, ...mark });
+    }
     if (photo && !cover) {
       totals.covers++;
       return log("photo_suggested", { slug, name: profile.name, ...photo });
     }
     if (signal.aborted) return note("site too slow");
-    const newLogo = logo && !profile.logo;
-    const newCover = cover && !profile.cover;
+    const newLogo = logo && logo !== profile.logo;
+    const newCover = cover && cover !== profile.cover;
     if (!newLogo && !newCover) return note(refusal ?? "site offers no usable image");
 
     let sources = profile.sources;
@@ -296,7 +322,11 @@ async function main() {
       listed.push(...(data as unknown as Listed[]));
       total = count ?? 0;
     }
-    const rows = listed.filter((b) => b.status === "published" && !b.confirmed && (!b.cover || (!a["from-page"] && !b.logo)) && (!only || only.has(b.slug)));
+    for (const b of listed) {
+      if (b.cover && dead.has(b.cover)) b.cover = null;
+      if (b.logo && dead.has(b.logo)) b.logo = null;
+    }
+    const rows = listed.filter((b) => b.status === "published" && !b.confirmed && (a.logos ? !b.logo : !b.cover || (!a["from-page"] && !b.logo)) && (!only || only.has(b.slug)));
     // An operator's site shared by several brands offers the operator's image, which
     // would be a wrong picture under any one of them.
     for (const { website } of listed) {

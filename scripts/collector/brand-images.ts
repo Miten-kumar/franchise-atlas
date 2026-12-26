@@ -3,11 +3,12 @@ import { load } from "cheerio";
 import sharp from "sharp";
 import { getDomain } from "tldts";
 import { publicUrl } from "./http";
+import lightLogos from "../../data/light-logos.json";
 import rejectedImages from "./rejected-images.json";
 
 /** Whether the address answers with a picture worth showing on a white card. A
  * white or near-empty file looks like a missing image, and a tiny one is an icon. */
-export async function isImage(src: string, kind: "logo" | "cover") {
+export async function isImage(src: string, kind: "logo" | "cover" | "icon") {
   // A step or arrow graphic from the page's layout says nothing about the brand.
   if (kind === "cover" && /step|arrow|icon|slider|placeholder|default|dummy/i.test(new URL(src).pathname.split("/").at(-1) ?? ""))
     return false;
@@ -21,15 +22,18 @@ export async function isImage(src: string, kind: "logo" | "cover") {
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.byteLength < 500 || bytes.byteLength > 12_000_000) return false;
     const { width = 0, height = 0 } = await sharp(bytes).metadata();
-    const least = kind === "cover" ? 200 : 40;
-    if (width < least || height < Math.min(least, 32) || width / height > 12) return false;
+    const least = { cover: 200, icon: 96, logo: 40 }[kind];
+    if (width < least || height < Math.min(least, 24) || width / height > 12) return false;
+    // A white logo an editor has listed is shown on a dark tile, so it is judged on one.
+    const light = kind !== "cover" && (lightLogos as string[]).includes(src);
+    const background = light ? "#24443a" : "#ffffff";
     const { data } = await sharp(bytes)
-      .flatten({ background: "#ffffff" })
-      .resize(64, 64, { fit: "contain", background: "#ffffff" })
+      .flatten({ background })
+      .resize(64, 64, { fit: "contain", background })
       .greyscale()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    const inked = data.filter((value) => value < 225).length / data.length;
+    const inked = data.filter((value) => (light ? value > 110 : value < 225)).length / data.length;
     return inked > 0.04;
   } catch {
     return false;
@@ -57,6 +61,49 @@ export function headerLogo(body: string, pageUrl: string) {
     }
   }
   return undefined;
+}
+/** Marks a page shows without naming them as its logo in a way headerLogo reads: a
+ * header picture described as a logo, the picture that links to the home page, then
+ * the icon the site gives phones. An icon can belong to the site builder instead of
+ * the brand, so these are only suggestions for a person to look at. */
+export function logoCandidates(body: string, pageUrl: string) {
+  const $ = load(body);
+  const site = getDomain(pageUrl, { allowPrivateDomains: true });
+  const found: { src: string; kind: "logo" | "icon" }[] = [];
+  const add = (raw: string | undefined, kind: "logo" | "icon", words = "") => {
+    if (!raw || raw.startsWith("data:")) return;
+    if (/partner|client|award|payment|franchiseindia|whatsapp|skill.?india|play.?store|app.?store/i.test(raw + " " + words)) return;
+    try {
+      const src = publicUrl(raw.trim(), pageUrl);
+      if (src.protocol !== "https:" || !/\.(?:png|jpe?g|svg|webp|avif)$/i.test(src.pathname)) return;
+      if (!(rejectedImages as string[]).includes(src.href) && !found.some((f) => f.src === src.href)) found.push({ src: src.href, kind });
+    } catch {
+      // Not a public address, so it is not an image we can show.
+    }
+  };
+  const read = (element: Parameters<typeof $>[0]) => {
+    const img = $(element);
+    return {
+      raw: img.attr("data-src") || img.attr("data-lazy-src") || img.attr("data-original") || img.attr("src"),
+      words: [img.attr("alt"), img.attr("class"), img.attr("id"), img.parent().attr("class"), img.closest("a").attr("class")].join(" "),
+    };
+  };
+  for (const element of $("img").toArray()) {
+    const { raw, words } = read(element);
+    if (/logo|custom-logo|site-brand|navbar-brand/i.test(raw + " " + words) && !$(element).closest("[class*=client],[class*=partner],[class*=award],[class*=media]").length) add(raw, "logo", words);
+  }
+  for (const element of $("a[href] img").toArray()) {
+    try {
+      const target = new URL($(element).closest("a").attr("href")!, pageUrl);
+      if (getDomain(target.href, { allowPrivateDomains: true }) !== site || !/^\/(?:index\.\w+|home)?$/i.test(target.pathname) || target.hash) continue;
+    } catch {
+      continue;
+    }
+    const { raw, words } = read(element);
+    add(raw, "logo", words);
+  }
+  for (const element of $('link[rel*="apple-touch-icon"],link[rel~="icon"]').toArray()) add($(element).attr("href"), "icon");
+  return found.slice(0, 8);
 }
 /** Whether the page is the brand's own rather than its operator's: the address or
  * the title carries a distinctive word of the brand's name. */

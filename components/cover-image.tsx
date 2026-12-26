@@ -1,7 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useState } from "react";
-import type { Cover, Placeholder } from "@/lib/covers";
+import { isLightLogo, type Cover, type Placeholder } from "@/lib/covers";
 import { categoryArt } from "@/lib/category-art";
 
 export function CoverImage({
@@ -18,8 +18,41 @@ export function CoverImage({
   compact?: boolean;
 }) {
   const [failed, setFailed] = useState("");
+  const [failedLogo, setFailedLogo] = useState("");
+  const [loadedLogo, setLoadedLogo] = useState("");
   const image: Cover =
     cover.kind === "photo" && cover.src === failed ? fallback : cover;
+
+  if (image.kind === "placeholder" && image.logo && image.logo !== failedLogo) {
+    const logo = image.logo;
+    return (
+      <span
+        className={
+          "brand-mark has-logo" +
+          (isLightLogo(logo) ? " light-logo" : "") +
+          (compact ? " compact" : "")
+        }
+      >
+        {/* Fades in only when the brand's own server is slow to send the logo. */}
+        {logo !== loadedLogo && (
+          <span className="brand-mark-letters" aria-hidden="true">
+            {image.monogram}
+          </span>
+        )}
+        <Image
+          fill
+          className="brand-mark-logo"
+          src={logo}
+          alt=""
+          sizes={sizes}
+          unoptimized
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoadedLogo(logo)}
+          onError={() => setFailedLogo(logo)}
+        />
+      </span>
+    );
+  }
 
   if (image.kind === "placeholder") {
     const art = compact ? undefined : categoryArt(image.category);

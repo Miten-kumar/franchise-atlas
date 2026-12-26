@@ -4,7 +4,7 @@ import { categories } from "./catalog";
  * Transparent FranchiseDekho illustrations, one per parent category. They are
  * drawn artwork, never photographs of a listed brand's premises, and they are
  * only ever used to label a category or to stand in for a missing brand photo
- * alongside the monogram that says no brand image is on file.
+ * alongside the monogram and the brand's name.
  */
 const art: Record<string, string> = {
   "Food & Beverage": "/images/categories/food-beverage.webp",
