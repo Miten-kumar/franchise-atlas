@@ -43,15 +43,25 @@ export function distinctBrandScope(
   const domain = getDomain(candidate.hostname, { allowPrivateDomains: true });
   const brandPath = candidate.pathname.toLowerCase().replace(/\/+$/, "");
   const reviewed = new Set(reviewedSlugs);
-  if (!domain || !brandPath || reviewed.has(target.slug)) throw Error("A distinct branded website path is required");
+  // A brand with its own subdomain (allensolly.abfrl.in) is as distinct as one with
+  // its own path, but the bare domain belongs to the operator.
+  const ownHost = (hostname: string) => {
+    const host = hostname.toLowerCase().replace(/^www\./, "");
+    return host === domain ? undefined : host;
+  };
+  const brandHost = ownHost(candidate.hostname);
+  if (!domain || (!brandPath && !brandHost) || reviewed.has(target.slug)) throw Error("A distinct branded website path is required");
   const reviewedRows = identities.filter((row) => reviewed.has(row.slug));
   if (reviewedRows.length !== reviewed.size) throw Error("Shared website review references an unknown brand");
   for (const row of reviewedRows) {
     const other = new URL(row.website);
     const otherPath = other.pathname.toLowerCase().replace(/\/+$/, "");
+    const otherHost = ownHost(other.hostname);
+    const separateHosts = Boolean(brandHost && otherHost && brandHost !== otherHost);
     const nameMatch = match({ name: target.name, source: target.website }, [row]);
     if (getDomain(other.hostname, { allowPrivateDomains: true }) !== domain ||
-      (otherPath && (otherPath === brandPath || brandPath.startsWith(otherPath + "/") || otherPath.startsWith(brandPath + "/"))) ||
+      (!brandPath && !separateHosts) ||
+      (!separateHosts && otherPath && (otherPath === brandPath || brandPath.startsWith(otherPath + "/") || otherPath.startsWith(brandPath + "/"))) ||
       nameMatch.slug || nameMatch.ambiguous)
       throw Error("Shared website review must identify separate brand names and website paths");
   }

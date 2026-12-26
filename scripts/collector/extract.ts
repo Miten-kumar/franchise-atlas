@@ -1,3 +1,4 @@
+import rejectedImages from "./rejected-images.json";
 import { states } from "../../lib/catalog";
 import { load, type CheerioAPI } from "cheerio";
 import type { Evidence, Lead, Category } from "./types";
@@ -15,15 +16,19 @@ const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 const imageFile = /\.(?:png|jpe?g|svg|webp|avif)(?:$|[?#])/i;
 /** The logo a page offers, for a profile that already cites that page. Exported so a
  * backfill can fill the field for brands collected before it existed. */
+// Pictures a person looked at and turned down: another organisation's logo, a theme's
+// stock logo, a screenshot, an award photo, or an advert with earnings claims.
+const rejected = new Set<string>(rejectedImages);
+const accepted = (src: string | undefined) => (src && rejected.has(src) ? undefined : src);
 export function readLogo(body: string, pageUrl: string) {
-  return brandLogoSrc(load(body), pageUrl);
+  return accepted(brandLogoSrc(load(body), pageUrl));
 }
 /** The picture a brand publishes of itself for anyone sharing one of its pages.
  * It is the brand's own image with the page it came from as its source, which is
  * what a cover has always had to be; it is not a generic photograph chosen for
  * the category. */
 export function readCover(body: string, pageUrl: string, logo?: string) {
-  return brandCoverSrc(load(body), pageUrl, logo);
+  return accepted(brandCoverSrc(load(body), pageUrl, logo));
 }
 function brandCoverSrc($: CheerioAPI, pageUrl: string, logo?: string) {
   for (const candidate of [

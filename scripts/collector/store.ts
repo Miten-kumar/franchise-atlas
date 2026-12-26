@@ -1,4 +1,5 @@
 import pg from "pg";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 import { getDomain } from "tldts";
 import { slugify, brandSchema } from "../../lib/catalog";
@@ -51,11 +52,55 @@ export async function connect() {
 }
 export async function identities(db: pg.Client): Promise<Identity[]> {
   return (
+    // Names are grouped once. Looking them up brand by brand read the whole alias list
+    // for every brand, which grew past the query limit as the catalogue did.
     await db.query(`with aliases as (
  select brand_slug,name from private.collection_aliases union select brand_slug,supplied->>'brand_name' from public.brand_research_intake
- ) select slug,profile->>'name' name,profile->>'website' website,
- array(select name from aliases where brand_slug=b.slug and name is not null) aliases from public.brands b order by slug`)
+ ), names as (
+ select brand_slug,array_agg(name order by name) names from aliases where name is not null group by brand_slug
+ ) select b.slug,b.profile->>'name' name,b.profile->>'website' website,
+ coalesce(n.names,'{}') aliases from public.brands b left join names n on n.brand_slug=b.slug order by b.slug`)
   ).rows;
+}
+/** The web API with editorial rights, for commands that only read with it. */
+export function editorApi() {
+  const { NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
+  if (!url || !key) throw Error("Supabase editorial access is required");
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+/** The same rows as `identities`, read through the web API. The list is large and is
+ * read again after every publication, so on a poor route to the database's own port it
+ * stops arriving. Not for use inside a transaction: it cannot see uncommitted rows. */
+export async function identitiesOverApi(editor: SupabaseClient, db: pg.Client): Promise<Identity[]> {
+  const size = 1000;
+  const every = async <T>(read: (from: number, to: number) => PromiseLike<{ data: unknown; count: number | null; error: { message: string } | null }>) => {
+    const page = async (from: number) => {
+      const { data, count, error } = await read(from, from + size - 1);
+      if (error) throw Error("Known brands could not be read: " + error.message);
+      return { rows: data as T[], count };
+    };
+    const first = await page(0);
+    const total = first.count ?? 0;
+    const rest = await Promise.all(
+      Array.from({ length: Math.max(0, Math.ceil(total / size) - 1) }, (_, i) => page((i + 1) * size)),
+    );
+    const rows = [first, ...rest].flatMap((p) => p.rows);
+    // A short list would hide a brand and let a duplicate through.
+    if (rows.length < total) throw Error("Known brands were only partly read");
+    return rows;
+  };
+  const [brands, supplied, recorded] = await Promise.all([
+    every<{ slug: string; name: string; website: string }>((from, to) =>
+      editor.from("brands").select("slug,name:profile->>name,website:profile->>website", { count: "exact" }).order("slug").range(from, to)),
+    every<{ brand_slug: string; name: string | null }>((from, to) =>
+      editor.from("brand_research_intake").select("brand_slug,name:supplied->>brand_name", { count: "exact" })
+        .order("brand_slug").order("source_url").range(from, to)),
+    db.query<{ brand_slug: string; name: string | null }>("select brand_slug,name from private.collection_aliases"),
+  ]);
+  const names = new Map<string, Set<string>>();
+  for (const { brand_slug, name } of [...supplied, ...recorded.rows])
+    if (name != null) names.set(brand_slug, (names.get(brand_slug) ?? new Set()).add(name));
+  return brands.map((b) => ({ ...b, aliases: [...(names.get(b.slug) ?? [])].sort() }));
 }
 export async function dbSeeds(
   db: pg.Client,

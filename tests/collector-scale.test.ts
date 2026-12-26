@@ -8,6 +8,9 @@ import { directoryMap, listPages, seeds } from "../scripts/collector/sources";
 import { taskKey } from "../scripts/collector/store";
 import { distinctBrandScope, freshProgrammes, programmeKey, programmes } from "../scripts/collector/programmes";
 import { match } from "../scripts/collector/identity";
+import { headerLogo, isPlaceholder, offersFranchise } from "../scripts/collector/brand-images";
+import { readCover } from "../scripts/collector/extract";
+import rejectedImages from "../scripts/collector/rejected-images.json";
 import type { Identity } from "../scripts/collector/types";
 import { states } from "../lib/catalog";
 import cities from "../data/geography/india-cities.json";
@@ -140,4 +143,45 @@ test("shared website review only clears explicitly reviewed distinct brand paths
   assert.throws(() => distinctBrandScope(brand, [nested], [nested.slug]), /separate brand names and website paths/);
   const alias = make("Old Brand", "old-brand", "/old-brand", [brand.name]);
   assert.throws(() => distinctBrandScope(brand, [alias], [alias.slug]), /separate brand names and website paths/);
+});
+
+test("a brand on its own subdomain is separate from its operator's other brands", () => {
+  const sister = { slug: "van-heusen-india", name: "Van Heusen", website: "https://vanheusenindia.abfrl.in/", aliases: [] };
+  const brand = { slug: "allen-solly", name: "Allen Solly", website: "https://allensolly.abfrl.in/" };
+  assert.deepEqual(distinctBrandScope(brand, [sister], [sister.slug]), []);
+  assert.throws(() => distinctBrandScope({ ...brand, website: "https://www.abfrl.in/" }, [sister], [sister.slug]), /branded website path/);
+  assert.throws(() => distinctBrandScope({ ...brand, website: sister.website }, [sister], [sister.slug]), /separate brand names and website paths/);
+  assert.throws(() => distinctBrandScope({ ...brand, name: "Van Heusen" }, [sister], [sister.slug]), /separate brand names and website paths/);
+});
+
+test("a parked, empty or unfinished website is not a brand's website", () => {
+  assert.ok(isPlaceholder("<title>Classic Polo</title><body>classicpolo.com Find information, resources and relevant links for classicpolo.com. This domain may be for sale.</body>"));
+  assert.ok(isPlaceholder("<body>Web Server's Default Page. You see this page because there is no site at this address yet.</body>"));
+  assert.ok(isPlaceholder("<title>Frozen Ribbons</title><body><script>let x = 1</script></body>"));
+  assert.ok(isPlaceholder("<title>Toonz</title><body>Login Gabung PON288 Konten yang disimpan Konten yang disukai News Nasional Global Megapolitan Regional</body>"));
+  assert.ok(isPlaceholder("<title>Go69 Pizza</title><body>Slots Live Casino Race Togel Olahraga Crash Slots Popular PEMENANG MESIN SLOT Unduh aplikasi gratis</body>"));
+  assert.ok(!isPlaceholder("<title>CADD Training Centre</title><body>Our independent certification exams: book a slot online. Courses, centres and franchise enquiries.</body>"));
+  assert.ok(!isPlaceholder("<body>Chaat Lounge is part of Om Ganeshaya Food and Beverages. Home About Franchise Menu Gallery Outlets Contact</body>"));
+});
+
+test("images a person turned down are never picked again", () => {
+  const og = (src: string) => `<html><head><meta property="og:image" content="${src}"></head><body></body></html>`;
+  const src = "https://londejewellers.com/uploads/site/careers-award-og.jpg";
+  assert.ok((rejectedImages as string[]).includes(src));
+  assert.equal(readCover(og(src), "https://londejewellers.com/"), undefined);
+  assert.equal(readCover(og("https://londejewellers.com/uploads/store-front.jpg"), "https://londejewellers.com/"), "https://londejewellers.com/uploads/store-front.jpg");
+  assert.equal(headerLogo('<header><img src="/img/logo-whatsapp.png"></header>', "https://tefnut.in/"), undefined);
+});
+
+test("a draft needs a page that offers a franchise in India", () => {
+  assert.match(offersFranchise("<h1>Burgrill</h1><p>Own a Burgrill franchise in India. Investment from ₹15 lakh.</p>")!, /Own a Burgrill franchise/);
+  assert.equal(offersFranchise("<p>Franchise opportunities across Ohio and Texas.</p>"), undefined);
+  assert.equal(offersFranchise("<p>We are an Indian bakery. We do not offer franchises. Apply for a job.</p>"), undefined);
+  assert.equal(offersFranchise("<p>Fresh cakes across India.</p>"), undefined);
+  assert.equal(offersFranchise("<p>Indian fashion. Our franchise program is work in progress and we may launch it in future.</p>", "https://a.example/franchise"), undefined);
+  assert.equal(offersFranchise("<h1>Franchise enquiries</h1><p>Our bakery in India does not currently franchise. Become a franchise reader first.</p>", "https://a.example/franchise"), undefined);
+  assert.equal(offersFranchise("<p>We are not liable to anyone in India who acts on such franchising solicitations to own a franchise.</p>", "https://a.example/"), undefined);
+  const menu = "<nav>Home Franchise Contact</nav><p>Fresh cakes across India.</p>";
+  assert.equal(offersFranchise(menu, "https://cakes.example/"), undefined);
+  assert.ok(offersFranchise(menu, "https://cakes.example/franchise"));
 });

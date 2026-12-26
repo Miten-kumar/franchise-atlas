@@ -8,7 +8,7 @@ import { manifestSchema } from "./manifest";
 import { sourceExcluded } from "./http";
 import { match } from "./identity";
 import { distinctBrandScope } from "./programmes";
-import { connect, hash, identities } from "./store";
+import { connect, hash, identitiesOverApi } from "./store";
 
 
 
@@ -91,7 +91,7 @@ async function main() {
       await db.query("update private.collection_runs set status='running',finished_at=null where id=$1", [run]);
       console.log(JSON.stringify({ event: "publication_started", run, profiles: items.length }));
     }
-    let identityRows = await identities(db);
+    let identityRows = await identitiesOverApi(editor, db);
     for (const { profile, revision, evidenceReview, sharedWebsite, publishAs, basis } of items) {
       const verified = publishAs === "verified";
       // A manifest from before the distinction existed says only that it was not a live
@@ -145,7 +145,7 @@ async function main() {
           }
           const save = await editor.rpc("save_brand", { p_data: profile, p_status: "published", p_reviewed: verified, p_revision: expectedRevision });
           if (save.error) throw Error(save.error.message);
-          if (!row) identityRows = await identities(db);
+          if (!row) identityRows = await identitiesOverApi(editor, db);
         }
         const live = await publicDb.from("brands").select(columns).eq("slug", slug).single<BrandRow>();
         if (live.error || live.data.status !== "published" || !sameProfile(live.data, profile))

@@ -13,7 +13,9 @@ const pending: PolicyDecision[] = [];
 export const automatedTermsEnabled = () =>
   (process.env.COLLECTOR_AUTOMATED_TERMS ?? "on").toLowerCase() !== "off";
 
-export async function loadPolicies(db: pg.Client) {
+/** `hosts` limits this to the sites about to be read. A site left out is simply
+ * screened again, so a shorter list is never a looser one. */
+export async function loadPolicies(db: pg.Client, hosts?: string[]) {
   const { rows } = await db.query<{
     host: string;
     path: string;
@@ -22,11 +24,19 @@ export async function loadPolicies(db: pg.Client) {
     screener: number;
   }>(
     `select host,path,sha256,decision,screener from private.collection_source_policies
-     where decision='permitted' and screener>=$1`,
-    [SCREENER_VERSION],
+     where decision='permitted' and screener>=$1 and ($2::text[] is null or host=any($2))`,
+    [SCREENER_VERSION, hosts ?? null],
   );
   return hydratePolicies(rows);
 }
+
+/** Every spelling of the hosts behind some addresses, for `loadPolicies`. */
+export const hostsOf = (urls: string[]) => [
+  ...new Set(urls.flatMap((url) => {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return [host, "www." + host];
+  })),
+];
 
 export function startScreening() {
   if (!automatedTermsEnabled()) return false;
