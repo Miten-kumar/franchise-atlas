@@ -10,10 +10,13 @@
  * the profiles as they were to --backup. Pages are read under the site's robots policy
  * and terms, and nothing is estimated. A saved brand keeps its standing, except where
  * the entry says `"standing": "unverified"`. Nothing here can verify a brand.
+ *
+ * Figures already on a profile are left alone unless the entry's `replaces` repeats
+ * them, one item per format, which is how a wrong price is corrected.
  */
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { createClient } from "@supabase/supabase-js";
 import { load } from "cheerio";
 import { getDomain } from "tldts";
@@ -55,6 +58,9 @@ const entrySchema = z.object({
   figures: figuresSchema.optional(),
   /** For a page that states several named formats, each with its own figures. */
   models: z.array(figuresSchema.extend({ name: z.string().min(2).max(120) })).min(1).max(8).optional(),
+  /** Corrects figures already on the profile. Give them exactly as they stand now, so
+   * that an entry written against an older profile is refused. */
+  replaces: z.array(figuresSchema).min(1).max(8).optional(),
   page: httpUrl.optional(),
   cities: z.array(z.object({ city: z.string().min(2), state: z.enum(states), source: httpUrl })).optional(),
   standing: z.literal("unverified").optional(),
@@ -71,8 +77,12 @@ type Row = {
 };
 const columns =
   "slug,revision,status,reviewed,confirmation,profile,outlet_locations(state,city,source),franchise_territories(state,city,status,source)";
-const hasFigures = (m: Figures) =>
-  [m.minInvestment, m.maxInvestment, m.fee, m.royalty, m.area, m.staff].some((v) => v !== undefined);
+const figuresOf = (m: Figures) => {
+  const { minInvestment, maxInvestment, fee, royalty, area, staff } = m;
+  return Object.fromEntries(Object.entries({ minInvestment, maxInvestment, fee, royalty, area, staff }).filter(([, v]) => v !== undefined));
+};
+const noFigures = { minInvestment: undefined, maxInvestment: undefined, fee: undefined, royalty: undefined, area: undefined, staff: undefined };
+const hasFigures = (m: Figures) => Object.keys(figuresOf(m)).length > 0;
 
 function editorApi() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -220,14 +230,17 @@ async function save(file: string) {
       for (let row = queue.shift(); row; row = queue.shift()) {
         const { slug, profile } = row;
         try {
-          const { figures, models, page, cities, standing } = wanted.get(slug)!;
+          const { figures, models, replaces, page, cities, standing } = wanted.get(slug)!;
           const stated = models ?? (figures ? [{ ...figures, name: profile.models[0]?.name }] : undefined);
           if (row.confirmation) throw Error("a representative confirmed this profile");
           const site = owner(profile.website);
           const cited = [...(stated ? [page ?? ""] : []), ...(cities ?? []).map((c) => c.source)];
           if (cited.some((url) => !url || owner(url) !== site)) throw Error("a page is not on the brand's own site");
           if (figures && models) throw Error("give either figures or models");
-          if (stated && (profile.models.length !== 1 || hasFigures(profile.models[0]))) throw Error("the profile already has figures or several formats");
+          if (replaces) {
+            if (!stated) throw Error("a correction needs the new figures");
+            if (!isDeepStrictEqual(replaces, profile.models.map(figuresOf))) throw Error("the profile's figures are not the ones to be corrected");
+          } else if (stated && (profile.models.length !== 1 || hasFigures(profile.models[0]))) throw Error("the profile already has figures or several formats");
           if (cities?.length && row.outlet_locations.length) throw Error("the profile already has cities");
           const known = new Set(profile.sources.map((s) => s.url));
           const sources = [...profile.sources, ...[...new Set(cited)].filter((url) => !known.has(url)).map((url) => ({ label: "Brand website", url, checked: today }))];
@@ -235,7 +248,7 @@ async function save(file: string) {
             ...profile,
             slug,
             sources,
-            ...(stated ? { models: stated.map((m) => ({ ...(models ? {} : profile.models[0]), ...m, source: page })) } : {}),
+            ...(stated ? { models: stated.map((m) => ({ ...(models ? {} : { ...profile.models[0], ...noFigures }), ...m, source: page })) } : {}),
             locations: cities?.length ? cities : row.outlet_locations,
             territories: row.franchise_territories.map(({ city, ...t }) => (city ? { ...t, city } : t)),
           });
