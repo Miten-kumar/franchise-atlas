@@ -14,7 +14,8 @@
  * file is not read again, so an interrupted run continues. With --sites it reads the
  * given [{ name, url }] list instead of the held leads. The second step takes the
  * entries chosen from it, reads the page again and writes a manifest for
- * franchise:publish. Nothing is estimated, nothing is published here, and nothing it
+ * franchise:publish. A site whose robots file asks for a long wait between pages needs
+ * more time than usual: give it with --seconds. Nothing is estimated, nothing is published here, and nothing it
  * writes can be verified.
  */
 import { existsSync } from "node:fs";
@@ -204,7 +205,7 @@ async function prepare(entry: Entry) {
   };
 }
 
-async function write(db: pg.Client, input: string, out: string) {
+async function write(db: pg.Client, input: string, out: string, seconds: number) {
   const entries = z.array(entrySchema).min(1).max(200).parse(JSON.parse(await readFile(input, "utf8")));
   await loadPolicies(db, hostsOf(entries.flatMap((e) => [e.website, e.page])));
   const known = await identitiesOverApi(editorApi(), db);
@@ -216,7 +217,7 @@ async function write(db: pg.Client, input: string, out: string) {
         try {
           const found = match({ name: entry.name, slug: entry.slug, url: entry.website, source: entry.website }, known);
           if (found.slug || found.ambiguous) throw Error("Already in the catalogue, or too close to a brand that is");
-          ready.push(await within(prepare(entry), 50));
+          ready.push(await within(prepare(entry), seconds));
         } catch (error) {
           log("held", { slug: entry.slug, reason: message(error) });
         }
@@ -229,7 +230,7 @@ async function write(db: pg.Client, input: string, out: string) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { find: { type: "string" }, sites: { type: "string" }, input: { type: "string" }, out: { type: "string" } },
+    options: { find: { type: "string" }, sites: { type: "string" }, input: { type: "string" }, out: { type: "string" }, seconds: { type: "string", default: "50" } },
   });
   if (!values.find && !(values.input && values.out)) throw Error("Supply --find, or --input and --out");
   const db = await connect();
@@ -242,7 +243,7 @@ async function main() {
         : undefined;
       await loadPolicies(db, listed && hostsOf(listed.map((x) => x.url)));
       await find(db, values.find, values.sites);
-    } else await write(db, values.input!, values.out!);
+    } else await write(db, values.input!, values.out!, z.coerce.number().int().min(10).max(600).parse(values.seconds));
     await flushPolicies(db);
   } finally {
     await db.end();
