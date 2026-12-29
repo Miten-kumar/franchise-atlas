@@ -140,6 +140,21 @@ insert into public.directory_admins values ('${admin}');`);
       ).rows[0].slug,
       first.slug,
     );
+    for (const [q, slug] of [
+      [`${first.name} parlour`, first.slug],
+      ["local alias franchise", first.slug],
+      [`${second.name} zzqx`, second.slug],
+      ["zzqx parlour", undefined],
+    ])
+      assert.equal(
+        (
+          await one<{ rows: { slug: string }[] }>(
+            "select public.directory_page($1::jsonb,1) value",
+            [JSON.stringify({ q })],
+          )
+        ).rows[0]?.slug,
+        slug,
+      );
     assert.equal(
       (
         await one<{ rows: { slug: string }[]; total: number }>(

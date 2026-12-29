@@ -263,6 +263,8 @@ export function relevance(b: SearchableBrand, value: string) {
   if (aliases.includes(query)) return 2;
   if (name.startsWith(query)) return 3;
   if (name.includes(query) || aliases.some((alias) => alias.includes(query))) return 4;
+  // "amul parlour" and "tea post franchise" name the brand and then add a word.
+  if ([name, ...aliases].some((label) => label.length >= 4 && query.startsWith(`${label} `))) return 4;
   const terms = [b.category, b.subcategory, b.description, b.origin, ...(b.locations?.flatMap((l) => [l.city, l.state]) ?? [])];
   if (terms.some((term) => term && searchText(term).includes(query))) return 5;
   return fuzzyNameMatch(name, query) ? 6 : Infinity;

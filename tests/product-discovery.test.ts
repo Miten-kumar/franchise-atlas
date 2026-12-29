@@ -33,6 +33,11 @@ test("search verifies exact, sourced-alias, partial and typo relevance", () => {
   assert.equal(relevance(brand, "ensk"), 4);
   assert.equal(relevance(brand, "Lenscart"), 6);
   assert.equal(relevance(brand, "vegetable pickle"), Infinity);
+  // The whole name followed by another word still means the brand.
+  assert.equal(relevance(brand, "lenskart franchise"), 4);
+  assert.equal(relevance(alias, "polar vision outlet"), 4);
+  assert.equal(relevance(brand, "lenskarting furniture parlour"), Infinity);
+  assert.equal(relevance({ ...brand, name: "Len" }, "len vegetable pickle"), Infinity);
 });
 test("investment bands preserve unknown amounts and distinguish tier boundaries", () => {
   const brand = fixture("lenskart");
