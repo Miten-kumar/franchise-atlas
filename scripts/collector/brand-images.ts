@@ -186,15 +186,27 @@ export function isPlaceholder(body: string) {
   );
 }
 
+/** An overseas chain also mentions India in a list of countries, so a page counts as
+ * Indian only by its address, an Indian telephone number, rupees or an Indian company.
+ * Nepal, Pakistan, Bangladesh and Sri Lanka also write lakhs, Rs and Pvt. Ltd. */
+export const isIndian = (site: string, body: string) => {
+  const text = load(body)("body").text();
+  if (/\.in$/.test(site) || /\+\s?91[\s-]?\d|₹/.test(text)) return true;
+  if (/\+\s?(?:977|92|880|94)[\s-]?\d|\b(?:NPR|PKR|BDT|LKR)\b/.test(text)) return false;
+  return /\brs\.?\s?\d|\b(?:lakhs?|crores?)\b|\bpvt\.?\s*ltd|\bprivate limited\b/i.test(text);
+};
+
 /** The passage in which a page offers a franchise to readers in India, or nothing. A
  * bare menu link is not an offer unless the page is the franchise page itself, and a
- * page that says franchising is closed offers nothing. */
-export function offersFranchise(body: string, url = "") {
+ * page that says franchising is closed offers nothing. A caller that has already
+ * established the site is Indian, by its address or an Indian telephone number, says
+ * so: many Indian brands never write "India" on their own franchise page. */
+export function offersFranchise(body: string, url = "", indian = false) {
   const $ = load(body);
   $("script,style,noscript").remove();
   $("td,th,p,li,h1,h2,h3,h4,tr,div,br,a,button,label,option").append(" ");
   const text = $("body").text().replace(/\s+/g, " ").trim();
-  if (!/\bindian?\b|\bbharat\b|₹|\brupees?\b|\binr\b|\bgst\b|\+91/i.test(text)) return undefined;
+  if (!indian && !/\bindian?\b|\bbharat\b|₹|\brupees?\b|\binr\b|\bgst\b|\+91/i.test(text)) return undefined;
   if (
     /(?:not|n't|n’t|no longer|stopped)\s+(?:currently\s+|a\s+)?franchis|franchis\w*\s+solicitation|(?:fraud|fake|unscrupulous|scam)\w*[^.]{0,80}franchis|(?:not|n't|n’t|no longer|stopped)\s+(?:currently\s+)?(?:offer|offering|provid\w+|accept\w*|giv\w+|hav\w+|do)\b[^.]{0,30}franchis|franchis\w*[^.]{0,30}(?:not available|not offered|are closed|is closed)|no franchis\w+ (?:available|offered)|franchis\w*[^.]{0,40}(?:work in progress|launching soon|coming soon)/i.test(text)
   )

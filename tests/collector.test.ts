@@ -5,7 +5,7 @@ import { states, categories } from "../lib/catalog";
 import { match } from "../scripts/collector/identity";
 import { publicUrl, publicAddress } from "../scripts/collector/http";
 import { chainClasses, perform, seeds } from "../scripts/collector/sources";
-import { labelledFigures, modelTables, rupees } from "../scripts/collector/models";
+import { fillBlanks, labelledFigures, modelTables, rupees } from "../scripts/collector/models";
 import { extract } from "../scripts/collector/extract";
 import { dbSeeds, taskKey } from "../scripts/collector/store";
 import {
@@ -459,4 +459,23 @@ test("a page is rendered only where a renderer is configured", async () => {
   } finally {
     if (key !== undefined) process.env.FIRECRAWL_API_KEY = key;
   }
+});
+
+test("filling blanks adds figures by format name and changes nothing already published", () => {
+  const models = [
+    { name: "Kiosk", source: "https://www.brand.in/about" },
+    { name: "Café", source: "https://www.brand.in/franchise/", area: "300 sq ft" },
+  ];
+  const page = "https://brand.in/franchise";
+  const filled = fillBlanks(models, [{ name: "Kiosk", minInvestment: 500000 }, { name: "Café", fee: 100000 }], page);
+  assert.deepEqual(filled, [
+    { name: "Kiosk", source: page, minInvestment: 500000 },
+    { name: "Café", source: "https://www.brand.in/franchise/", area: "300 sq ft", fee: 100000 },
+  ]);
+  assert.deepEqual(models[0], { name: "Kiosk", source: "https://www.brand.in/about" });
+  assert.throws(() => fillBlanks(models, [{ name: "Café", area: "400 sq ft" }], page), /already on the profile/);
+  assert.throws(() => fillBlanks(models, [{ name: "Café", fee: 1 }], "https://brand.in/other"), /cite another page/);
+  assert.throws(() => fillBlanks(models, [{ name: "Cart", fee: 1 }], page), /not on the profile/);
+  assert.throws(() => fillBlanks(models, [{ name: "Kiosk" }], page), /no figures/);
+  assert.throws(() => fillBlanks(models, [{ name: "Kiosk", fee: 1 }, { name: "Kiosk", fee: 2 }], page), /given twice/);
 });

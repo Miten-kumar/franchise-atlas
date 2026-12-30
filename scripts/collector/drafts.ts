@@ -7,14 +7,17 @@
  * gets one that states no terms. Nothing is estimated, nothing is published here, and
  * nothing it writes can be verified.
  *
- *   npm run franchise:drafts -- --out manifest.json [--slugs a,b]
+ *   npm run franchise:drafts -- --out manifest.json [--slugs a,b] [--checked a,b]
+ *
+ * --checked names drafts whose possible duplicate a person compared and found to be the
+ * draft itself. Without it a draft that may be a duplicate is left alone.
  */
 import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { getDomain } from "tldts";
 import { brandSchema, type Profile } from "../../lib/catalog";
-import { headerLogo, isImage, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
+import { headerLogo, isImage, isIndian, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
 import { readCover, readLogo } from "./extract";
 import { html, refreshPolicies } from "./http";
 import { manifestSchema } from "./manifest";
@@ -54,7 +57,7 @@ async function prepare(row: Row, editor: SupabaseClient) {
       if (owner(page.url) !== site) throw Error("The page leads to another domain");
       if (isPlaceholder(page.body)) throw Error("The page is empty, parked or not set up");
       if (!namesBrand(page.body, site, profile.name)) throw Error("The page does not name the brand");
-      const quote = offersFranchise(page.body, url);
+      const quote = offersFranchise(page.body, url, isIndian(site, page.body));
       if (!quote) throw Error("The page does not offer a franchise in India");
       read = { url, body: page.body, at: page.url, quote };
       break;
@@ -110,7 +113,7 @@ async function prepare(row: Row, editor: SupabaseClient) {
     revision: row.revision,
     evidenceReview:
       `Prepared on ${today} under the owner's decision to list known brands as unverified. ${read.url} was read under the ` +
-      `site's robots policy and terms: it names the brand, offers a franchise and refers to India. It says: "${read.quote}". ` +
+      `site's robots policy and terms: it names the brand and offers a franchise in India. It says: "${read.quote}". ` +
       `The franchise terms were not established and nothing was estimated.`,
     publishAs: "unverified" as const,
     basis: "identity_and_india_scope" as const,
@@ -118,7 +121,7 @@ async function prepare(row: Row, editor: SupabaseClient) {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { out: { type: "string" }, slugs: { type: "string" } } });
+  const { values } = parseArgs({ options: { out: { type: "string" }, slugs: { type: "string" }, checked: { type: "string" } } });
   if (!values.out) throw Error("Supply --out");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const editorialKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -137,9 +140,9 @@ async function main() {
          exists(select from private.collection_leads l join private.collection_fields f on f.lead_key=l.key where l.brand_slug=b.slug and f.disposition='staged') staged
        from public.brands b join private.collection_draft_readiness r on r.slug=b.slug
        where b.status='draft' and coalesce(r.decision,'')<>'reject'
-         and not exists(select from private.collection_leads l where l.verification='ambiguous' and l.possible_matches @> array[b.slug])
+         and not exists(select from private.collection_leads l where l.verification='ambiguous' and l.possible_matches @> array[b.slug] and b.slug<>all($2::text[]))
          and ($1::text[] is null or b.slug=any($1)) order by md5(b.slug)`,
-      [values.slugs?.split(",") ?? null],
+      [values.slugs?.split(",") ?? null, values.checked?.split(",") ?? []],
     );
     log("drafts_started", { drafts: rows.length });
     const queue = [...rows];

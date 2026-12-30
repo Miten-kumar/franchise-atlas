@@ -12,7 +12,8 @@
  * the entry says `"standing": "unverified"`. Nothing here can verify a brand.
  *
  * Figures already on a profile are left alone unless the entry's `replaces` repeats
- * them, one item per format, which is how a wrong price is corrected.
+ * them, one item per format, which is how a wrong price is corrected. `fills` names
+ * formats already on the profile and adds only the figures they do not have.
  */
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -24,7 +25,7 @@ import { z } from "zod";
 import { brandSchema, httpUrl, states, type Profile } from "../../lib/catalog";
 import { isPlaceholder } from "./brand-images";
 import { html, refreshPolicies } from "./http";
-import { labelledFigures, type Figures } from "./models";
+import { fillBlanks, labelledFigures, type Figures } from "./models";
 import { isOutletPage, outletCities, type OutletCity } from "./outlets";
 import { flushPolicies, hostsOf, loadPolicies, startScreening } from "./policy";
 import { connect } from "./store";
@@ -61,6 +62,8 @@ const entrySchema = z.object({
   /** Corrects figures already on the profile. Give them exactly as they stand now, so
    * that an entry written against an older profile is refused. */
   replaces: z.array(figuresSchema).min(1).max(8).optional(),
+  /** Adds figures to formats already on the profile, by name, where they are blank. */
+  fills: z.array(figuresSchema.extend({ name: z.string().min(2).max(120) })).min(1).max(8).optional(),
   page: httpUrl.optional(),
   cities: z.array(z.object({ city: z.string().min(2), state: z.enum(states), source: httpUrl })).optional(),
   standing: z.literal("unverified").optional(),
@@ -230,13 +233,14 @@ async function save(file: string) {
       for (let row = queue.shift(); row; row = queue.shift()) {
         const { slug, profile } = row;
         try {
-          const { figures, models, replaces, page, cities, standing } = wanted.get(slug)!;
+          const { figures, models, replaces, fills, page, cities, standing } = wanted.get(slug)!;
           const stated = models ?? (figures ? [{ ...figures, name: profile.models[0]?.name }] : undefined);
           if (row.confirmation) throw Error("a representative confirmed this profile");
           const site = owner(profile.website);
-          const cited = [...(stated ? [page ?? ""] : []), ...(cities ?? []).map((c) => c.source)];
+          const cited = [...(stated || fills ? [page ?? ""] : []), ...(cities ?? []).map((c) => c.source)];
           if (cited.some((url) => !url || owner(url) !== site)) throw Error("a page is not on the brand's own site");
           if (figures && models) throw Error("give either figures or models");
+          if (fills && (stated || replaces)) throw Error("fills cannot be combined with other figures");
           if (replaces) {
             if (!stated) throw Error("a correction needs the new figures");
             if (!isDeepStrictEqual(replaces, profile.models.map(figuresOf))) throw Error("the profile's figures are not the ones to be corrected");
@@ -249,6 +253,7 @@ async function save(file: string) {
             slug,
             sources,
             ...(stated ? { models: stated.map((m) => ({ ...(models ? {} : { ...profile.models[0], ...noFigures }), ...m, source: page })) } : {}),
+            ...(fills ? { models: fillBlanks(profile.models, fills, page!) } : {}),
             locations: cities?.length ? cities : row.outlet_locations,
             territories: row.franchise_territories.map(({ city, ...t }) => (city ? { ...t, city } : t)),
           });
@@ -259,7 +264,7 @@ async function save(file: string) {
             if (error) throw Error(error.message);
             totals.saved++;
           }
-          if (stated) totals.figures++;
+          if (stated || fills) totals.figures++;
           if (cities?.length) totals.cities++;
           if (standing && row.reviewed) totals.unverified++;
         } catch (error) {

@@ -351,3 +351,29 @@ export function labelledFigures($: CheerioAPI): Figures {
     ...(staff ? { staff } : {}),
   };
 }
+
+const figureKeys = ["minInvestment", "maxInvestment", "fee", "royalty", "area", "staff"] as const;
+const samePage = (a: string, b: string) => {
+  const key = (url: string) => { const u = new URL(url); return u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, "") + u.search; };
+  return key(a) === key(b);
+};
+/**
+ * Adds figures to formats already on a profile, matched by their exact name. Only blank
+ * fields are filled, so nothing published changes. A format has one source for all its
+ * figures: it moves to `page` only while the format has none.
+ */
+export function fillBlanks(models: Model[], fills: (Figures & { name: string })[], page: string): Model[] {
+  if (new Set(fills.map((f) => f.name)).size !== fills.length) throw Error("a format is given twice");
+  const next = [...models];
+  for (const { name, ...figures } of fills) {
+    const at = models.flatMap((m, i) => (m.name === name ? [i] : []));
+    if (at.length !== 1) throw Error("a format to fill is not on the profile");
+    const current = models[at[0]];
+    const given = figureKeys.filter((k) => figures[k] !== undefined);
+    if (!given.length) throw Error("a format to fill has no figures");
+    if (given.some((k) => current[k] !== undefined)) throw Error("a figure to fill is already on the profile");
+    if (figureKeys.some((k) => current[k] !== undefined) && !samePage(current.source, page)) throw Error("the format's figures cite another page");
+    next[at[0]] = { ...current, ...figures, source: figureKeys.some((k) => current[k] !== undefined) ? current.source : page };
+  }
+  return next;
+}

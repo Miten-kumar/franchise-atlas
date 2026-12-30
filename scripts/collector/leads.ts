@@ -26,7 +26,7 @@ import type pg from "pg";
 import { getDomain } from "tldts";
 import { z } from "zod";
 import { brandSchema, categories, httpUrl } from "../../lib/catalog";
-import { headerLogo, isImage, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
+import { headerLogo, isImage, isIndian, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
 import { readCover, readLogo } from "./extract";
 import { html, refreshPolicies } from "./http";
 import { match } from "./identity";
@@ -56,11 +56,6 @@ function within<T>(work: Promise<T>, seconds: number) {
   const limit = new Promise<never>((_, reject) => setTimeout(() => reject(Error("Site too slow")), seconds * 1000).unref());
   return Promise.race([work, limit]);
 }
-
-/** An overseas chain also mentions India in a list of countries, so a page counts as
- * Indian only by its address, an Indian telephone number, rupees or an Indian company. */
-const isIndian = (site: string, body: string) =>
-  /\.in$/.test(site) || /\+\s?91[\s-]?\d|₹|\brs\.?\s?\d|\b(?:lakhs?|crores?)\b|\bpvt\.?\s*ltd|\bprivate limited\b/i.test(load(body)("body").text());
 
 async function find(db: pg.Client, file: string, list?: string) {
   const known = await identitiesOverApi(editorApi(), db);
@@ -104,7 +99,7 @@ async function find(db: pg.Client, file: string, list?: string) {
         const $ = load(page.body);
         title ||= $("title").first().text().replace(/\s+/g, " ").trim().slice(0, 160);
         about ||= ($('meta[name="description"]').attr("content") ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-        const quote = isIndian(site, page.body) ? offersFranchise(page.body, page.url) : undefined;
+        const quote = isIndian(site, page.body) ? offersFranchise(page.body, page.url, true) : undefined;
         if (quote)
           return {
             page: page.url,
@@ -158,11 +153,13 @@ async function prepare(entry: Entry) {
   if (owner(page.url) !== site) throw Error("The page leads to another domain");
   if (isPlaceholder(page.body)) throw Error("The page is empty, parked or taken over");
   if (!namesBrand(page.body, site, entry.name)) throw Error("The page does not name the brand");
-  const quote = isIndian(site, page.body) ? offersFranchise(page.body, page.url) : undefined;
+  // The home page usually carries the better pictures, and the address or telephone
+  // number that shows the brand is Indian.
+  const home = await html(entry.website).catch(() => page);
+  const indian = isIndian(site, page.body) || (owner(home.url) === site && isIndian(site, home.body));
+  const quote = indian ? offersFranchise(page.body, page.url, true) : undefined;
   if (!quote) throw Error("The page does not offer a franchise in India");
 
-  // The home page usually carries the better pictures.
-  const home = await html(entry.website).catch(() => page);
   let logo: string | undefined;
   let cover: string | undefined;
   let logoPage = "";
@@ -198,7 +195,7 @@ async function prepare(entry: Entry) {
     revision: 0,
     evidenceReview:
       `Prepared on ${today} under the owner's decision to list known brands as unverified. ${entry.page} was read under the ` +
-      `site's robots policy and terms: it names the brand, offers a franchise and refers to India. It says: "${quote}". ` +
+      `site's robots policy and terms: it names the brand and offers a franchise, and the site is an Indian one. It says: "${quote}". ` +
       `The franchise terms were not established and nothing was estimated.`,
     publishAs: "unverified" as const,
     basis: "identity_and_india_scope" as const,
