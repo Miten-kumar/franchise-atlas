@@ -5,6 +5,7 @@ import path from "node:path";
 import { heartbeat, workerName } from "./health";
 import { envInt } from "./http";
 import { connect } from "./store";
+import { catalogueAnswers } from "./answers";
 
 /**
  * The unattended loop: discover and verify, review what became ready, publish what
@@ -152,7 +153,7 @@ async function enrichmentBacklog() {
          count(*) filter (where not site_checked)::int unread,
          count(*) filter (where not has_investment)::int incomplete,
          count(*)::int total
-       from private.collection_catalogue_answers`,
+       from (${catalogueAnswers}) a`,
     );
     return rows[0];
   } finally {

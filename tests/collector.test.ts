@@ -98,7 +98,7 @@ test("the depth-first pass seeds only brands whose own site has never been read"
   } as unknown as Parameters<typeof dbSeeds>[0];
 
   const [task] = await dbSeeds(db, "enrich", ["incomplete", "alternatives"]);
-  assert.match(statements[0], /collection_catalogue_answers/);
+  assert.match(statements[0], /site_reads/);
   assert.match(statements[0], /not a\.site_settled/);
   assert.equal(task.kind, "official");
   assert.equal(task.lead?.slug, "thin-brand");

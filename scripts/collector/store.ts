@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { getDomain } from "tldts";
 import { slugify, brandSchema } from "../../lib/catalog";
 import { searchText } from "../../lib/search";
+import { catalogueAnswers } from "./answers";
 import { operatorFor } from "./operators";
 import { match, nameKey } from "./identity";
 import { hostKey, publicUrl, sourceExcluded } from "./http";
@@ -148,8 +149,7 @@ export async function dbSeeds(
       `select b.slug from public.brands b
        where ($1::text is null or b.profile->>'category'=$1)
          and (not $2 or b.status='draft')
-         and (not $3 or exists (select 1 from private.collection_catalogue_answers a
-           where a.slug=b.slug and not a.site_settled))
+         and (not $3 or b.slug in (select a.slug from (${catalogueAnswers}) a where not a.site_settled))
        order by b.slug`,
       [category ?? null, draftsOnly, incompleteOnly],
     );

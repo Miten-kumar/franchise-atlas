@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { connect } from "./store";
+import { catalogueAnswers } from "./answers";
 import { stageFailureProblems, workerStatus } from "./health";
 import { policySummary } from "./policy";
 
@@ -37,16 +38,16 @@ async function main() {
     // What a visitor can actually learn from the catalogue, which is the measure the
     // enrichment phase moves. A brand count on its own says nothing about this.
     const answers = (
-      await db.query(`select count(*)::int published,
+      await db.query(`with answers as materialized (${catalogueAnswers})
+        select count(*)::int published,
         count(*) filter (where has_investment)::int with_investment,
         count(*) filter (where has_fee)::int with_fee,
         count(*) filter (where has_royalty)::int with_royalty,
         count(*) filter (where has_outlet_city)::int with_outlet_city,
         count(*) filter (where has_enquiry_link)::int with_enquiry_link,
         count(*) filter (where not site_checked)::int never_checked,
-        (select count(*) filter (where not site_settled)::int
-          from private.collection_catalogue_answers) unsettled
-        from private.collection_catalogue_answers where status='published'`)
+        (select count(*) filter (where not site_settled)::int from answers) unsettled
+        from answers where status='published'`)
     ).rows[0];
     const share = (n: number) =>
       answers.published ? Math.round((1000 * n) / answers.published) / 10 : 0;
