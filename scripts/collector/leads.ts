@@ -26,7 +26,7 @@ import type pg from "pg";
 import { getDomain } from "tldts";
 import { z } from "zod";
 import { brandSchema, categories, httpUrl } from "../../lib/catalog";
-import { headerLogo, isImage, isIndian, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
+import { contactPage, headerLogo, isImage, isIndian, isMark, isPlaceholder, namesBrand, offersFranchise } from "./brand-images";
 import { readCover, readLogo } from "./extract";
 import { html, refreshPolicies } from "./http";
 import { match } from "./identity";
@@ -156,7 +156,13 @@ async function prepare(entry: Entry) {
   // The home page usually carries the better pictures, and the address or telephone
   // number that shows the brand is Indian.
   const home = await html(entry.website).catch(() => page);
-  const indian = isIndian(site, page.body) || (owner(home.url) === site && isIndian(site, home.body));
+  let indian = isIndian(site, page.body) || (owner(home.url) === site && isIndian(site, home.body));
+  // Some brands give their address only on the contact page.
+  const contact = indian ? undefined : (contactPage(page.body, page.url) ?? contactPage(home.body, home.url));
+  if (contact) {
+    const read = await html(contact).catch(() => undefined);
+    indian = !!read && owner(read.url) === site && !isPlaceholder(read.body) && isIndian(site, read.body);
+  }
   const quote = indian ? offersFranchise(page.body, page.url, true) : undefined;
   if (!quote) throw Error("The page does not offer a franchise in India");
 

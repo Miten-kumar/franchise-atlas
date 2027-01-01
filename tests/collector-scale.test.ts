@@ -10,7 +10,7 @@ import lightLogos from "../data/light-logos.json";
 import sharp from "sharp";
 import { distinctBrandScope, freshProgrammes, programmeKey, programmes } from "../scripts/collector/programmes";
 import { match } from "../scripts/collector/identity";
-import { headerLogo, isImage, isPlaceholder, logoCandidates, isIndian, offersFranchise } from "../scripts/collector/brand-images";
+import { headerLogo, isImage, isPlaceholder, logoCandidates, isIndian, contactPage, offersFranchise } from "../scripts/collector/brand-images";
 import { readCover } from "../scripts/collector/extract";
 import rejectedImages from "../scripts/collector/rejected-images.json";
 import type { Identity } from "../scripts/collector/types";
@@ -190,6 +190,15 @@ test("a draft needs a page that offers a franchise in India", () => {
   assert.equal(isIndian("a.example", "<p>Fee Rs. 3 Lakhs. Call +977 9800000000</p>"), false);
   assert.equal(isIndian("a.example", "<p>Fee NPR 50,00,000, total 2 Crore</p>"), false);
   assert.equal(isIndian("a.example", "<p>Outlets in Nepal +977 9800000000. Office +91 98000 00000</p>"), true);
+  // An address counts by its state and PIN code together, never by the state's name or a bare number.
+  assert.equal(isIndian("a.example", "<p>Kharadi sheri Naka<br>Surat, Gujarat 395003</p>"), true);
+  assert.equal(isIndian("a.example", "<p>Chennai, Tamil Nadu - 600 017</p>"), true);
+  assert.equal(isIndian("a.example", "<p>Food of Gujarat and Kerala. Call 8000004700</p>"), false);
+  assert.equal(isIndian("a.example", "<p>Lahore, Punjab 54000</p>"), false);
+  assert.equal(isIndian("a.example", "<p>A taste of Goa, 2013. Edison, NJ 08820. Call 7325551234</p>"), false);
+  const links = '<a href="https://maps.example/contact">Map</a><a href="AboutUs.aspx">About</a><a href="Contact.aspx">Locations</a>';
+  assert.equal(contactPage(links, "https://a.example/Franchising.aspx"), "https://a.example/Contact.aspx");
+  assert.equal(contactPage('<a href="/menu">Menu</a>', "https://a.example/"), undefined);
   assert.equal(offersFranchise("<p>Indian fashion. Our franchise program is work in progress and we may launch it in future.</p>", "https://a.example/franchise"), undefined);
   assert.equal(offersFranchise("<h1>Franchise enquiries</h1><p>Our bakery in India does not currently franchise. Become a franchise reader first.</p>", "https://a.example/franchise"), undefined);
   assert.equal(offersFranchise("<p>We are not liable to anyone in India who acts on such franchising solicitations to own a franchise.</p>", "https://a.example/"), undefined);

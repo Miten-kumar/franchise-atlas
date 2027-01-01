@@ -2,6 +2,7 @@
 import { load } from "cheerio";
 import sharp from "sharp";
 import { getDomain } from "tldts";
+import { states } from "../../lib/catalog";
 import { publicUrl } from "./http";
 import lightLogos from "../../data/light-logos.json";
 import rejectedImages from "./rejected-images.json";
@@ -186,15 +187,36 @@ export function isPlaceholder(body: string) {
   );
 }
 
+/** A state followed by its six-digit PIN code, as in "Surat, Gujarat 395003". A name
+ * alone proves nothing, and Pakistan's Punjab writes five digits. */
+const indianAddress = new RegExp(`\\b(?:${states.join("|")})\\b[\\s,.:()\u2013-]{0,4}(?:india\\b[\\s,.-]{0,3})?(?:pin(?:\\s?code)?\\b[\\s:.-]{0,3})?[1-8]\\d{2}\\s?\\d{3}(?!\\d)`, "i");
+
 /** An overseas chain also mentions India in a list of countries, so a page counts as
- * Indian only by its address, an Indian telephone number, rupees or an Indian company.
+ * Indian only by its web address, an Indian telephone number, rupees, a postal address
+ * with a state and PIN code, or an Indian company.
  * Nepal, Pakistan, Bangladesh and Sri Lanka also write lakhs, Rs and Pvt. Ltd. */
 export const isIndian = (site: string, body: string) => {
   const text = load(body)("body").text();
-  if (/\.in$/.test(site) || /\+\s?91[\s-]?\d|₹/.test(text)) return true;
+  if (/\.in$/.test(site) || /\+\s?91[\s-]?\d|₹/.test(text) || indianAddress.test(text)) return true;
   if (/\+\s?(?:977|92|880|94)[\s-]?\d|\b(?:NPR|PKR|BDT|LKR)\b/.test(text)) return false;
   return /\brs\.?\s?\d|\b(?:lakhs?|crores?)\b|\bpvt\.?\s*ltd|\bprivate limited\b/i.test(text);
 };
+
+/** The page of the same site that its menu calls contact or locations, if it links one. */
+export function contactPage(body: string, pageUrl: string) {
+  const $ = load(body);
+  const site = getDomain(pageUrl, { allowPrivateDomains: true });
+  for (const a of $("a[href]").toArray()) {
+    try {
+      const link = new URL($(a).attr("href")!, pageUrl);
+      link.hash = "";
+      if (link.protocol === "https:" && getDomain(link.href, { allowPrivateDomains: true }) === site && link.href !== pageUrl && /contact|locations?\b|outlets|branches/i.test(link.pathname) && !/\.pdf$/i.test(link.pathname))
+        return link.href;
+    } catch {
+      // Not an address.
+    }
+  }
+}
 
 /** The passage in which a page offers a franchise to readers in India, or nothing. A
  * bare menu link is not an offer unless the page is the franchise page itself, and a
